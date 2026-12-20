@@ -7,7 +7,7 @@
     "css": "",
     "author": "ASH",
     "version": "0.6.0",
-    "homePage": "https://github.com/sjuasie/better-tavern-ui",
+    "homePage": "https://github.com/yunx738/better-tavern-ui",
     "auto_update": true,
     "hooks": {
         "activate": "activate",

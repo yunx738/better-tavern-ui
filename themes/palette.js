@@ -12,6 +12,120 @@ let colorCanvasCtx = null;
 let paletteRafId = 0;
 let appliedVars = Object.create(null);
 
+export const LUKER_INTERNAL_OVERLAY_SELECTOR =
+    '.wbench, .wb-win, .wb-pill, .wb-scrim, .luker-run-panel, .luker-run-panel-pill, #luker-run-panel, .rpdock, .rp-dock, .rp-dock-scrim, .dw, .activity-pill-host, .activity-pill, #toast-container, #card-app-container, #card-app-menu-btn';
+
+export const LUKER_MANAGED_STYLE_IDS = new Set([
+    'dynamic-extension-styles',
+    'dynamic-styles',
+    'card-app-scoped-style',
+    'luker-workbench-style-css',
+    'luker-lens-shared-tokens-css',
+    'luker-run-panel-dock-css',
+    'luker-run-panel-css',
+]);
+
+export function toggleClassIfChanged(el, cls, want) {
+    if (!el?.classList) return false;
+    const has = el.classList.contains(cls);
+    if (has === Boolean(want)) return false;
+    if (want) el.classList.add(cls);
+    else el.classList.remove(cls);
+    return true;
+}
+
+export function isLuker() {
+    return Boolean(
+        globalThis.Luker ||
+            globalThis.lukerContext ||
+            document.getElementById('builtin-theme-style') ||
+            document.getElementById('luker-workbench-style-css'),
+    );
+}
+
+export function isLukerLensTheme() {
+    if (!isLuker()) return false;
+    const el = document.getElementById('builtin-theme-style');
+    if (!el) return false;
+    const href = String(el.getAttribute?.('href') || el.href || '');
+    return href.includes('css/themes/lens.css');
+}
+
+export function isLukerLensBlurActive({ rootCs = null } = {}) {
+    if (!isLukerLensTheme()) return false;
+    if (document.body?.classList?.contains('no-blur')) return false;
+    try {
+        const cs = rootCs || getComputedStyle(document.documentElement);
+        const backdrop = String(cs.getPropertyValue('--lt-backdrop') || '').trim().toLowerCase();
+        return Boolean(backdrop && backdrop !== 'none');
+    } catch {
+        return false;
+    }
+}
+
+export function isLukerCardAppActive() {
+    if (!isLuker()) return false;
+    return Boolean(
+        document.getElementById('card-app-container') ||
+            document.getElementById('chat')?.dataset?.cardAppHidden === 'true',
+    );
+}
+
+export function isLukerInternalElement(el) {
+    if (!(el instanceof Element)) return false;
+    try {
+        return Boolean(
+            el.matches(LUKER_INTERNAL_OVERLAY_SELECTOR) || el.closest(LUKER_INTERNAL_OVERLAY_SELECTOR),
+        );
+    } catch {
+        return false;
+    }
+}
+
+export function isLukerManagedStyleNode(node) {
+    if (!(node instanceof Element)) return false;
+    const id = node.id || '';
+    if (id && (LUKER_MANAGED_STYLE_IDS.has(id) || id === 'st-modern-skin-vars')) return true;
+    const ds = node.dataset;
+    if (!ds) return false;
+    return (
+        ds.stModernUi !== undefined ||
+        ds.stModernSkinVars !== undefined ||
+        ds.stModernSkinCss !== undefined ||
+        ds.stModernTheme !== undefined
+    );
+}
+
+export function syncLukerHostClasses({ rootCs = null } = {}) {
+    const html = document.documentElement;
+    const body = document.body;
+    const luker = isLuker();
+    const lens = luker && isLukerLensTheme();
+    const lensBlur = lens && isLukerLensBlurActive({ rootCs });
+    const cardApp = luker && isLukerCardAppActive();
+    let changed = false;
+    if (html) changed = toggleClassIfChanged(html, 'st-luker', luker) || changed;
+    if (body) {
+        changed = toggleClassIfChanged(body, 'st-luker', luker) || changed;
+        changed = toggleClassIfChanged(body, 'st-luker-lens', lens) || changed;
+        changed = toggleClassIfChanged(body, 'st-luker-lens-blur', lensBlur) || changed;
+        changed = toggleClassIfChanged(body, 'st-luker-cardapp', cardApp) || changed;
+    }
+    return { isLuker: luker, isLens: lens, isLensBlur: lensBlur, isCardApp: cardApp, changed };
+}
+
+export function clearLukerHostClasses() {
+    const html = document.documentElement;
+    const body = document.body;
+    if (html) toggleClassIfChanged(html, 'st-luker', false);
+    if (body) {
+        toggleClassIfChanged(body, 'st-luker', false);
+        toggleClassIfChanged(body, 'st-luker-lens', false);
+        toggleClassIfChanged(body, 'st-luker-lens-blur', false);
+        toggleClassIfChanged(body, 'st-luker-cardapp', false);
+    }
+}
+
 function toRgba(colorStr) {
     const m = String(colorStr ?? '').match(/rgba?\(([^)]+)\)/i);
     if (!m) return null;
@@ -181,10 +295,10 @@ export function syncPopupSkinState() {
 
     if (activePopupSkin) {
         if (body.dataset.popupSkin !== activePopupSkin) body.dataset.popupSkin = activePopupSkin;
-        body.classList.add('st-skin-popup');
+        toggleClassIfChanged(body, 'st-skin-popup', true);
     } else {
         if ('popupSkin' in body.dataset) delete body.dataset.popupSkin;
-        body.classList.remove('st-skin-popup');
+        toggleClassIfChanged(body, 'st-skin-popup', false);
     }
 }
 
@@ -196,7 +310,7 @@ export function syncModalOpenClass() {
         document.getElementById('st-detail')?.classList.contains('is-open') ||
             document.getElementById('st-import-modal')?.classList.contains('is-open'),
     );
-    body.classList.toggle('st-modal-open', open);
+    toggleClassIfChanged(body, 'st-modal-open', open);
     syncPopupSkinState();
 }
 
@@ -222,6 +336,7 @@ export function applyThemePalette() {
         const hasBuiltinReadTheme = Boolean(body.dataset.rdSkin);
         const rootCs = getComputedStyle(document.documentElement);
         const bodyCs = getComputedStyle(body);
+        syncLukerHostClasses({ rootCs });
 
         const rawBodyBg = toRgba(bodyCs.backgroundColor);
         const rawHtmlBg = toRgba(rootCs.backgroundColor);

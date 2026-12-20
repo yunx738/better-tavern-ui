@@ -268,7 +268,7 @@ body.st-modern .st-wi-studio .st-col-resizer span {
     height: 28px;
     border-radius: 3px;
     background: var(--sh-line-strong);
-    transition: background-color 120ms ease, height 120ms ease;
+    transition: background-color 120ms ease;
 }
 
 body.st-modern .st-wi-studio .st-col-resizer:hover span,

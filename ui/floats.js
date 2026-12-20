@@ -15,6 +15,7 @@
  */
 
 import { rectsOverlap } from './reader-layout.js';
+import { isLukerInternalElement, toggleClassIfChanged } from '../themes/palette.js';
 
 const OWN_IDS = new Set([
     'st-rail',
@@ -121,6 +122,7 @@ let isEdgeModeFn = () => document.body.classList.contains('st-read-edge-mode');
 function isExcludedElement(el) {
     if (!(el instanceof HTMLElement)) return true;
     if (EXCLUDED_TAGS.has(el.tagName.toUpperCase())) return true;
+    if (isLukerInternalElement(el)) return true;
     const id = el.id || '';
     if (OWN_IDS.has(id) || NATIVE_ST_IDS.has(id)) return true;
     const role = (el.getAttribute('role') || '').toLowerCase();
@@ -409,7 +411,7 @@ export function refreshFloatingWidgets() {
 
 export function setFloatingManagerEnabled(flag) {
     enabled = Boolean(flag);
-    document.body.classList.toggle('st-manage-floats', enabled);
+    toggleClassIfChanged(document.body, 'st-manage-floats', enabled);
     if (!mounted) return;
     if (!enabled) {
         if (rafId) {
@@ -430,7 +432,7 @@ export function mountFloatingManager({ enabled: initEnabled = false, getReadLeft
     if (typeof isEdgeMode === 'function') isEdgeModeFn = isEdgeMode;
 
     enabled = Boolean(initEnabled);
-    document.body.classList.toggle('st-manage-floats', enabled);
+    toggleClassIfChanged(document.body, 'st-manage-floats', enabled);
 
     if (typeof ResizeObserver === 'function') {
         resizeObserver = new ResizeObserver(() => {
@@ -468,5 +470,5 @@ export function unmountFloatingManager() {
     resizeObserver?.disconnect();
     resizeObserver = null;
     releaseAllWidgets();
-    document.body.classList.remove('st-manage-floats');
+    toggleClassIfChanged(document.body, 'st-manage-floats', false);
 }

@@ -13,7 +13,7 @@
  */
 
 import { getPrefs, getSkinOptions } from '../shelf/prefs.js';
-import { syncPopupSkinState } from './palette.js';
+import { syncPopupSkinState, syncLukerHostClasses, toggleClassIfChanged } from './palette.js';
 import { getSkinById, resolveSkinOptions } from './registry.js';
 import { syncNativeBuiltinTheme } from './native-bridge.js';
 
@@ -320,7 +320,7 @@ export function unmountSkin() {
         delete document.body.dataset.shSkin;
         delete document.body.dataset.rdSkin;
         delete document.body.dataset.popupSkin;
-        document.body.classList.remove('st-skin-popup');
+        toggleClassIfChanged(document.body, 'st-skin-popup', false);
     }
 }
 
@@ -385,6 +385,7 @@ export function applySkin({
         clearCustomBodyAttrs();
     }
 
+    syncLukerHostClasses();
     syncPopupSkinState();
     notifySkinApplied({ phase: 'sync', skinId: skinDesc.id, scope, nativeSwitched: false });
 
@@ -398,6 +399,7 @@ export function applySkin({
 
     return Promise.all([cssReady.catch(() => {}), nativeReady]).then(([, nativeRes]) => {
         const nativeSwitched = Boolean(nativeRes?.switched);
+        syncLukerHostClasses();
         notifySkinApplied({ phase: 'ready', skinId: skinDesc.id, scope, nativeSwitched });
         onThemeReady?.();
     });

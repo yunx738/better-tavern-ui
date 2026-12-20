@@ -63,7 +63,7 @@ body.st-modern[data-sh-skin='glass'][data-glass-backdrop='wallpaper'] #st-worksp
     background-image: var(--gl-glaze-panel);
 }
 
-body.st-modern[data-sh-skin='glass'][data-glass-backdrop='wallpaper']:not([data-glass-frost='off']) #st-workspace .st-ws-shell {
+body.st-modern[data-sh-skin='glass'][data-glass-backdrop='wallpaper']:not([data-glass-frost='off']):not(.st-luker-lens-blur) #st-workspace .st-ws-shell {
     backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) !important;
     -webkit-backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) !important;
 }
@@ -96,7 +96,7 @@ body.st-modern[data-sh-skin='glass'] #st-shelf .st-topbar {
     box-shadow: inset 0 1px 0 var(--gl-sheen-hi), inset 0 -1px 0 var(--gl-sheen-soft);
 }
 
-body.st-modern[data-sh-skin='glass']:not([data-glass-frost='off']) #st-shelf .st-topbar {
+body.st-modern[data-sh-skin='glass']:not([data-glass-frost='off']):not(.st-luker-lens-blur) #st-shelf .st-topbar {
     backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) !important;
     -webkit-backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) !important;
 }
@@ -124,7 +124,7 @@ body.st-modern[data-sh-skin='glass'] #st-rail::before {
     box-shadow: inset 1px 0 0 var(--gl-sheen-mid), inset -1px 0 0 var(--gl-sheen-soft);
 }
 
-body.st-modern[data-sh-skin='glass']:not([data-glass-frost='off']) #st-rail::before {
+body.st-modern[data-sh-skin='glass']:not([data-glass-frost='off']):not(.st-luker-lens-blur) #st-rail::before {
     backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) !important;
     -webkit-backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat)) !important;
 }
@@ -132,7 +132,7 @@ body.st-modern[data-sh-skin='glass']:not([data-glass-frost='off']) #st-rail::bef
 body.st-modern[data-sh-skin='glass'] #st-rail .st-rail-item {
     border-radius: 12px;
     border: 1px solid transparent;
-    transition: background-color 130ms ease, border-color 130ms ease, box-shadow 130ms ease, color 130ms ease;
+    transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease;
 }
 
 body.st-modern[data-sh-skin='glass'] #st-rail .st-rail-item:hover {
@@ -242,7 +242,7 @@ body.st-modern[data-sh-skin='glass'] :is(
     border: 1px solid var(--gl-quiet-border);
     background: var(--gl-quiet-bg);
     box-shadow: none;
-    transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease, color 120ms ease;
+    transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
 }
 
 body.st-modern[data-sh-skin='glass'] :is(
@@ -294,7 +294,7 @@ body.st-modern[data-sh-skin='glass'] .st-seg {
 body.st-modern[data-sh-skin='glass'] #st-shelf .st-view-seg button,
 body.st-modern[data-sh-skin='glass'] .st-seg button {
     border-radius: 8px;
-    transition: background-color 120ms ease, box-shadow 120ms ease, color 120ms ease;
+    transition: background-color 120ms ease, color 120ms ease;
 }
 
 body.st-modern[data-sh-skin='glass'] #st-shelf .st-view-seg button.is-active,
@@ -331,7 +331,7 @@ body.st-modern[data-sh-skin='glass'] #st-shelf .st-book {
     border-radius: 13px;
     border: 1px solid var(--gl-border-outer);
     box-shadow: var(--gl-refract-card);
-    transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+    transition: border-color 140ms ease, transform 140ms ease;
 }
 
 body.st-modern[data-sh-skin='glass'] #st-shelf .st-book::after {
@@ -370,7 +370,7 @@ body.st-modern[data-sh-skin='glass'] #st-shelf .st-gcard {
         var(--gl-glaze-card),
         var(--gl-surface);
     box-shadow: var(--gl-refract-card);
-    transition: border-color 130ms ease, box-shadow 130ms ease, background-color 130ms ease;
+    transition: border-color 130ms ease, background-color 130ms ease;
 }
 
 body.st-modern[data-sh-skin='glass'] #st-shelf .st-gcard:hover {
@@ -402,7 +402,7 @@ body.st-modern[data-sh-skin='glass']:not(.st-shelf-open) #st-workspace .st-ws-sh
     box-shadow: var(--gl-refract-panel);
 }
 
-body.st-modern[data-sh-skin='glass']:not(.st-shelf-open):not([data-glass-frost='off']) #st-workspace .st-ws-shell {
+body.st-modern[data-sh-skin='glass']:not(.st-shelf-open):not([data-glass-frost='off']):not(.st-luker-lens-blur) #st-workspace .st-ws-shell {
     backdrop-filter: blur(var(--gl-blur-lg)) saturate(var(--gl-sat)) !important;
     -webkit-backdrop-filter: blur(var(--gl-blur-lg)) saturate(var(--gl-sat)) !important;
 }
@@ -586,7 +586,7 @@ body.st-modern[data-sh-skin='glass'] #st-workspace .drawer-content.st-ws-hosted 
     border-radius: 9px !important;
     box-shadow: none !important;
     color: var(--sh-fg) !important;
-    transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease !important;
+    transition: background-color 120ms ease, border-color 120ms ease !important;
 }
 
 body.st-modern[data-sh-skin='glass'] #st-workspace .drawer-content.st-ws-hosted :is(
@@ -660,7 +660,7 @@ body.st-modern[data-sh-skin='glass'] :is(#st-workspace, #st-shelf, #st-detail, #
     background: var(--gl-pill-active) !important;
     box-shadow: var(--gl-refract-pill) !important;
     cursor: pointer;
-    transition: transform 120ms ease, box-shadow 120ms ease;
+    transition: transform 120ms ease;
 }
 
 body.st-modern[data-sh-skin='glass'] :is(#st-workspace, #st-shelf, #st-detail, #st-import-modal) input[type='range']::-webkit-slider-thumb:hover {
@@ -735,7 +735,7 @@ body.st-modern[data-sh-skin='glass'] :is(#st-shelf .st-search-pop, #st-shelf .st
     box-shadow: var(--gl-refract-panel);
 }
 
-body.st-modern[data-sh-skin='glass']:not([data-glass-frost='off']) :is(#st-shelf .st-search-pop, #st-shelf .st-pop-menu, #st-rail-menu, #st-detail .st-d-pop) {
+body.st-modern[data-sh-skin='glass']:not([data-glass-frost='off']):not(.st-luker-lens-blur) :is(#st-shelf .st-search-pop, #st-shelf .st-pop-menu, #st-rail-menu, #st-detail .st-d-pop) {
     backdrop-filter: blur(var(--gl-blur-lg)) saturate(var(--gl-sat)) !important;
     -webkit-backdrop-filter: blur(var(--gl-blur-lg)) saturate(var(--gl-sat)) !important;
 }
@@ -761,7 +761,7 @@ body.st-modern[data-sh-skin='glass'] :is(
     box-shadow: var(--gl-refract-panel);
 }
 
-body.st-modern[data-sh-skin='glass']:not([data-glass-frost='off']) :is(
+body.st-modern[data-sh-skin='glass']:not([data-glass-frost='off']):not(.st-luker-lens-blur) :is(
     #st-detail .st-d-modal,
     #st-import-modal .st-imp-card,
     #st-update-modal .st-upd-card,
@@ -793,7 +793,8 @@ body.st-modern.st-skin-popup[data-popup-skin='glass'] :is(dialog.popup:not(.tran
     box-shadow: var(--gl-refract-panel) !important;
 }
 
-body.st-modern.st-skin-popup[data-popup-skin='glass']:not([data-glass-frost='off']) :is(dialog.popup:not(.transparent_dialogue_popup), .popup:not(.transparent_dialogue_popup), #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #logprobsViewer, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal) {
+body.st-modern:not(.st-luker).st-skin-popup[data-popup-skin='glass']:not([data-glass-frost='off']) dialog.popup:not(.transparent_dialogue_popup),
+body.st-modern.st-skin-popup[data-popup-skin='glass']:not([data-glass-frost='off']):not(.st-luker-lens-blur) :is(.popup:not(.transparent_dialogue_popup):not(dialog), #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #logprobsViewer, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal) {
     backdrop-filter: blur(var(--gl-blur-lg)) saturate(var(--gl-sat)) !important;
     -webkit-backdrop-filter: blur(var(--gl-blur-lg)) saturate(var(--gl-sat)) !important;
 }
@@ -822,7 +823,7 @@ body.st-modern.st-skin-popup[data-popup-skin='glass'] .select2-dropdown {
     box-shadow: var(--gl-refract-panel) !important;
 }
 
-body.st-modern.st-skin-popup[data-popup-skin='glass']:not([data-glass-frost='off']) .select2-dropdown {
+body.st-modern.st-skin-popup[data-popup-skin='glass']:not([data-glass-frost='off']):not(.st-luker-lens-blur) .select2-dropdown {
     backdrop-filter: blur(var(--gl-blur-lg)) saturate(var(--gl-sat)) !important;
     -webkit-backdrop-filter: blur(var(--gl-blur-lg)) saturate(var(--gl-sat)) !important;
 }
@@ -931,9 +932,9 @@ body.st-modern.st-skin-popup[data-popup-skin='glass']:not([data-glass-frost='off
  * 九、独立磨砂关闭档（data-glass-frost='off'）：零 backdrop-filter 纯光学玻璃
  * ================================================================== */
 
+body.st-modern[data-sh-skin='glass'][data-glass-frost='off'] #st-rail::before,
 body.st-modern[data-sh-skin='glass'][data-glass-frost='off'] :is(
     #st-shelf .st-topbar,
-    #st-rail::before,
     #st-shelf .st-search-pop,
     #st-shelf .st-pop-menu,
     #st-rail-menu,
@@ -951,7 +952,31 @@ body.st-modern[data-sh-skin='glass'][data-glass-frost='off'] :is(
     #st-wi-del-modal .st-bd-card,
     #st-settings-confirm-modal .st-sc-card
 ),
-body.st-modern.st-skin-popup[data-popup-skin='glass'][data-glass-frost='off'] :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #logprobsViewer, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal, .select2-dropdown) {
+body.st-modern.st-skin-popup[data-popup-skin='glass'][data-glass-frost='off'] :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #logprobsViewer, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal, .select2-dropdown),
+/* Luker：禁止给 dialog.popup 本体加 backdrop-filter，以免将重挂载的 #toast-container 困入弹窗包含块并造成双层模糊 */
+body.st-modern.st-luker.st-skin-popup[data-popup-skin='glass'] dialog.popup:not(.transparent_dialogue_popup),
+/* Luker Lens 磨砂态：收敛玻璃皮肤与原生磨砂叠加，保留光学釉面底色并将 GPU 回读压到单层以内 */
+body.st-modern.st-luker-lens-blur[data-sh-skin='glass'] #st-rail::before,
+body.st-modern.st-luker-lens-blur[data-sh-skin='glass'] :is(
+    #st-shelf .st-topbar,
+    #st-shelf .st-search-pop,
+    #st-shelf .st-pop-menu,
+    #st-rail-menu,
+    #st-detail .st-d-pop,
+    #st-workspace .st-ws-shell,
+    #st-detail .st-d-modal,
+    #st-import-modal .st-imp-card,
+    #st-update-modal .st-upd-card,
+    #st-tag-manager .st-tm-card,
+    #st-batch-tag-modal .st-bt-card,
+    #st-batch-del-modal .st-bd-card,
+    #st-wi-group-modal .st-wigm-card,
+    #st-wi-transfer-modal .st-wigm-card,
+    #st-wi-apply-order-modal .st-wigm-card,
+    #st-wi-del-modal .st-bd-card,
+    #st-settings-confirm-modal .st-sc-card
+),
+body.st-modern.st-luker-lens-blur.st-skin-popup[data-popup-skin='glass'] :is(dialog.popup, .popup, #dialogue_popup, #select_chat_popup, #character_popup, #completion_prompt_manager_popup, #logprobsViewer, #options, #extensionsMenu, #character_context_menu, #export_format_popup, .list-group, .actionButtonsModal, .select2-dropdown) {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
 }

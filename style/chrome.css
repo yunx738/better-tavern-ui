@@ -1620,7 +1620,7 @@ body.st-modern.st-read-edge-mode #st-read-left.is-collapsed .st-edge-tab-left {
     -webkit-tap-highlight-color: transparent;
     box-shadow: var(--st-theme-rr-shadow, var(--rd-shadow));
     opacity: 0.56;
-    transition: opacity 500ms ease, width 150ms ease, height 150ms ease, background-color 150ms ease, border-color 150ms ease;
+    transition: opacity 500ms ease, background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
 }
 
 /* 右侧贴边耳标 */
@@ -1863,7 +1863,7 @@ body.st-modern.st-manage-floats [data-btu-float-managed='1'] {
     bottom: auto !important;
     transform: none !important;
     z-index: 3008 !important;
-    transition: opacity 180ms ease, visibility 180ms ease, left 180ms ease, top 180ms ease !important;
+    transition: opacity 180ms ease, visibility 180ms ease, transform 180ms ease !important;
 }
 
 body.st-modern.st-manage-floats.st-shelf-open [data-btu-float-managed='1'],
@@ -1925,4 +1925,24 @@ body.st-modern .st-modern-card-actions .menu_button {
     justify-content: center;
     white-space: nowrap;
     min-width: 88px;
+}
+
+/* ==================================================================
+ * 五、Luker 宿主兼容性与单层合成预算兜底
+ *   - Lens 磨砂态下关闭 #st-rail / #st-read-left / #st-read-right 伪层从 #top-bar
+ *     继承的 blur(16px) saturate(140%) 实时回读，避免与 Lens 全局背景层叠加卡顿
+ *   - CardApp 激活期间隐藏阅读页悬浮栏与收纳按钮，不遮挡 #card-app-container
+ * ================================================================== */
+
+html.st-luker body.st-modern.st-luker-lens-blur #st-rail.has-theme-surface::before,
+html.st-luker body.st-modern.st-luker-lens-blur #st-read-left .st-rl-panel::before,
+html.st-luker body.st-modern.st-luker-lens-blur #st-read-right .st-rr-panel::before {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+body.st-modern.st-luker-cardapp #st-read-left,
+body.st-modern.st-luker-cardapp #st-read-right,
+body.st-modern.st-luker-cardapp [data-btu-float-managed='1'] {
+    display: none !important;
 }

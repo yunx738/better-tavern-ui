@@ -37,6 +37,8 @@ const state = {
     renderSeq: 0,
     currentBlobUrl: '',
     lastRenderKey: '',
+    lastClipSig: '',
+    lastClipRect: null,
     usingFallback: false,
     imgCacheUrl: '',
     imgCacheEl: null,
@@ -466,19 +468,42 @@ function ensureLayer() {
     return el;
 }
 
-function setRootBlurVars(blobUrl, radiusPx) {
+function clearLegacyRootBlurVars() {
     const root = document.documentElement;
     if (!root) return;
-    if (blobUrl) {
-        root.style.setProperty('--btu-fast-blur-bg', `url("${blobUrl}")`);
-    } else {
+    if (root.style.getPropertyValue('--btu-fast-blur-bg')) {
         root.style.removeProperty('--btu-fast-blur-bg');
     }
-    if (radiusPx > 0) {
-        root.style.setProperty('--btu-fast-blur-radius', `${radiusPx}px`);
-    } else {
+    if (root.style.getPropertyValue('--btu-fast-blur-radius')) {
         root.style.removeProperty('--btu-fast-blur-radius');
     }
+}
+
+function setLayerBlurVars(layer, blobUrl, radiusPx) {
+    // 写入图层自身 style 而非 document.documentElement.style，避免唤醒 html[style] 监听环与全树样式失效
+    clearLegacyRootBlurVars();
+    if (!layer) return;
+    const nextBg = blobUrl ? `url("${blobUrl}")` : '';
+    const nextRadius = radiusPx > 0 ? `${radiusPx}px` : '';
+    if (nextBg) {
+        if (layer.style.getPropertyValue('--btu-fast-blur-bg') !== nextBg) {
+            layer.style.setProperty('--btu-fast-blur-bg', nextBg);
+        }
+    } else if (layer.style.getPropertyValue('--btu-fast-blur-bg')) {
+        layer.style.removeProperty('--btu-fast-blur-bg');
+    }
+    if (nextRadius) {
+        if (layer.style.getPropertyValue('--btu-fast-blur-radius') !== nextRadius) {
+            layer.style.setProperty('--btu-fast-blur-radius', nextRadius);
+        }
+    } else if (layer.style.getPropertyValue('--btu-fast-blur-radius')) {
+        layer.style.removeProperty('--btu-fast-blur-radius');
+    }
+}
+
+function resetClipCache() {
+    state.lastClipSig = '';
+    state.lastClipRect = null;
 }
 
 function clearRenderedBackdrop() {
@@ -488,10 +513,12 @@ function clearRenderedBackdrop() {
     }
     state.lastRenderKey = '';
     state.usingFallback = false;
-    setRootBlurVars('', state.enabled ? state.radius : 0);
+    resetClipCache();
+    setLayerBlurVars(state.layerEl, '', state.enabled ? state.radius : 0);
     if (state.layerEl) {
-        state.layerEl.classList.remove('is-ready', 'is-fallback');
+        state.layerEl.classList.remove('is-ready', 'is-fallback', 'is-visible');
         state.layerEl.style.removeProperty('background-image');
+        state.layerEl.style.removeProperty('clip-path');
     }
     if (state.fallbackEl) {
         state.fallbackEl.style.removeProperty('background-image');
@@ -520,7 +547,7 @@ function applyStaticFallback(bgUrl, fitMode, radiusPx) {
         revokeUrl(state.currentBlobUrl);
         state.currentBlobUrl = '';
     }
-    setRootBlurVars('', radiusPx);
+    setLayerBlurVars(layer, '', radiusPx);
     layer.style.removeProperty('background-image');
     layer.classList.add('is-ready', 'is-fallback');
     state.usingFallback = true;
@@ -604,7 +631,7 @@ async function renderWallpaperCache({ forceRender = false } = {}) {
         layer.classList.remove('is-fallback');
         layer.style.backgroundImage = `url("${result.blobUrl}")`;
         layer.classList.add('is-ready');
-        setRootBlurVars(result.blobUrl, radius);
+        setLayerBlurVars(layer, result.blobUrl, radius);
         if (prevUrl && prevUrl !== result.blobUrl) revokeUrl(prevUrl);
         scheduleSyncClip();
     } catch {
@@ -649,7 +676,9 @@ function syncStageClipNow() {
         (!state.currentBlobUrl && !state.usingFallback);
 
     if (hideStage) {
-        layer.classList.remove('is-visible');
+        if (layer.classList.contains('is-visible')) {
+            layer.classList.remove('is-visible');
+        }
         return;
     }
 
@@ -673,7 +702,9 @@ function syncStageClipNow() {
     }
 
     if (rects.length === 0) {
-        layer.classList.remove('is-visible');
+        if (layer.classList.contains('is-visible')) {
+            layer.classList.remove('is-visible');
+        }
         return;
     }
 
@@ -695,6 +726,23 @@ function syncStageClipNow() {
     const insetRight = Math.max(0, Math.round(vw - right));
     const insetBottom = Math.max(0, Math.round(vh - bottom));
 
+    const prevRect = state.lastClipRect;
+    const rectStable =
+        prevRect &&
+        Math.abs(prevRect.top - top) < 1 &&
+        Math.abs(prevRect.left - left) < 1 &&
+        Math.abs(prevRect.right - right) < 1 &&
+        Math.abs(prevRect.bottom - bottom) < 1 &&
+        prevRect.vw === vw &&
+        prevRect.vh === vh;
+
+    if (rectStable && state.lastClipSig) {
+        if (!layer.classList.contains('is-visible')) {
+            layer.classList.add('is-visible');
+        }
+        return;
+    }
+
     const tl = readRadiusToken(chat || sheld, 'borderTopLeftRadius');
     const tr = readRadiusToken(chat || sheld, 'borderTopRightRadius');
     const br = readRadiusToken(sendForm || chat || sheld, 'borderBottomRightRadius');
@@ -710,10 +758,18 @@ function syncStageClipNow() {
         br === '0px' &&
         bl === '0px';
 
-    layer.style.clipPath = isFullRect
+    const nextClip = isFullRect
         ? 'none'
         : `inset(${insetTop}px ${insetRight}px ${insetBottom}px ${insetLeft}px round ${tl} ${tr} ${br} ${bl})`;
-    layer.classList.add('is-visible');
+
+    state.lastClipRect = { top, left, right, bottom, vw, vh };
+    if (nextClip !== state.lastClipSig) {
+        state.lastClipSig = nextClip;
+        layer.style.clipPath = nextClip;
+    }
+    if (!layer.classList.contains('is-visible')) {
+        layer.classList.add('is-visible');
+    }
 }
 
 function scheduleSyncClip() {
@@ -826,7 +882,9 @@ export function syncFastBlur({ enabled, radius } = {}) {
 
     const wasEnabled = state.enabled;
     state.enabled = true;
-    document.body?.classList.add('st-fast-blur');
+    if (document.body && !document.body.classList.contains('st-fast-blur')) {
+        document.body.classList.add('st-fast-blur');
+    }
     ensureLayer();
 
     if (!wasEnabled) {
@@ -853,7 +911,10 @@ export function unmountFastBlur() {
     state.imgCacheUrl = '';
     state.imgCacheEl = null;
     state.imgCachePromise = null;
-    document.body?.classList.remove('st-fast-blur');
+    if (document.body?.classList.contains('st-fast-blur')) {
+        document.body.classList.remove('st-fast-blur');
+    }
+    clearLegacyRootBlurVars();
     state.layerEl?.remove();
     state.layerEl = null;
     state.fallbackEl = null;

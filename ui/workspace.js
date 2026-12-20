@@ -12,7 +12,7 @@
  */
 
 import { esc, getCtx, isTauriTavern } from '../shelf/util.js';
-import { syncPopupSkinState } from '../themes/palette.js';
+import { syncPopupSkinState, isLuker, toggleClassIfChanged } from '../themes/palette.js';
 import { getPrefs, setPref, onPrefsChange } from '../shelf/prefs.js';
 import {
     renderSettingsPage,
@@ -210,11 +210,12 @@ function isMobileFullscreen() {
 }
 
 function syncMobileFullscreenState() {
-    document.body.classList.toggle('st-mob-fullscreen', isMobileFullscreen());
+    toggleClassIfChanged(document.body, 'st-mob-fullscreen', isMobileFullscreen());
 }
 
 function preloadTauriDrawers() {
-    if (!isTauriTavern() || tauriDrawersMod || tauriDrawersLoading) return;
+    // Luker 不含 /scripts/drawers.js，直接短路避免启动 404
+    if (isLuker() || !isTauriTavern() || tauriDrawersMod || tauriDrawersLoading) return;
     tauriDrawersLoading = import('/scripts/drawers.js')
         .then(mod => {
             tauriDrawersMod = mod;
@@ -1900,7 +1901,7 @@ export function openWorkspace(moduleId, opts = {}) {
 
     if (moduleId === 'WI-SP-button') {
         releaseHostedPanel();
-        document.body.classList.add('st-ws-open');
+        toggleClassIfChanged(document.body, 'st-ws-open', true);
         syncPopupSkinState();
         syncMobileFullscreenState();
         state.root.classList.add('is-open');
@@ -1922,7 +1923,7 @@ export function openWorkspace(moduleId, opts = {}) {
     state.subQuery = '';
     setMobMoreMenuOpen(false);
 
-    document.body.classList.add('st-ws-open');
+    toggleClassIfChanged(document.body, 'st-ws-open', true);
     syncPopupSkinState();
     syncMobileFullscreenState();
     state.root.classList.add('is-open');
@@ -2064,7 +2065,7 @@ export function closeWorkspace() {
     setMobMoreMenuOpen(false);
     releaseHostedPanel();
     state.activeModule = null;
-    document.body.classList.remove('st-ws-open');
+    toggleClassIfChanged(document.body, 'st-ws-open', false);
     syncPopupSkinState();
     state.root.classList.remove('is-open');
     state.root.setAttribute('aria-hidden', 'true');

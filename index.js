@@ -23,7 +23,15 @@ import {
     handleShelfBack,
 } from './shelf/shelf.js';
 import * as detail from './shelf/detail.js';
-import { applyThemePalette, scheduleThemePalette, resetThemePaletteCache } from './themes/palette.js';
+import {
+    applyThemePalette,
+    scheduleThemePalette,
+    resetThemePaletteCache,
+    syncLukerHostClasses,
+    clearLukerHostClasses,
+    isLukerCardAppActive,
+    toggleClassIfChanged,
+} from './themes/palette.js';
 import { isTauriTavern } from './shelf/util.js';
 import { getPrefs, setPref, onPrefsChange, hydratePrefsFromSyncStore } from './shelf/prefs.js';
 import { notifySyncStoreChanged } from './shelf/sync-store.js';
@@ -203,14 +211,15 @@ function uninstallBackNavigation() {
 /** 兜底防滞留原生第 0 页：若聊天被外部关闭导致 .welcomePanel 露出，立即无缝切回本插件书架 */
 function redirectStrandedWelcomePage() {
     if (!state.booted || isShelfOpen() || isEnteringRead()) return;
+    if (document.body?.classList?.contains('st-luker-cardapp') || isLukerCardAppActive()) return;
+    // 先检查轻量上下文状态，避免 addOneMessage / chat_truncation 高频增删 .mes 时反复触发 DOM 查询
+    const ctx = getCtx();
+    if (!ctx) return;
+    const hasActiveChar = ctx.characterId !== undefined && ctx.characterId !== null && ctx.characterId !== '' && Number(ctx.characterId) >= 0;
+    if (hasActiveChar || ctx.groupId) return;
     const chatEl = document.getElementById('chat');
     if (!chatEl || !chatEl.querySelector(':scope > .welcomePanel')) return;
-    const ctx = getCtx();
-    // openWelcomeScreen 会向 ctx.chat 推入欢迎系统消息，因此以无角色/群组 + 存在 .welcomePanel 为准确判据（临时聊天会清除 .welcomePanel）
-    const noActiveChat = ctx && ctx.characterId === undefined && !ctx.groupId;
-    if (noActiveChat) {
-        void openShelf({ skipCloseChat: true });
-    }
+    void openShelf({ skipCloseChat: true });
 }
 
 function installWelcomeGuard() {
@@ -268,6 +277,7 @@ function bindEvents(ctx) {
     }
 
     const onChatChanged = () => {
+        syncLukerHostClasses();
         if (!isShelfOpen()) {
             scheduleSnapshotActiveChat();
             window.setTimeout(redirectStrandedWelcomePage, 160);
@@ -281,6 +291,7 @@ function bindEvents(ctx) {
     }
 
     const onAppReady = () => {
+        syncLukerHostClasses();
         hydratePrefsFromSyncStore();
         applyBenchDiversifyIfEnabled(getCtx());
         void applySkin();
@@ -324,6 +335,7 @@ function bindEvents(ctx) {
     }
 
     const onSettingsUpdated = () => {
+        syncLukerHostClasses();
         hydratePrefsFromSyncStore();
         applyBenchDiversifyIfEnabled(getCtx());
         void applySkin();
@@ -443,8 +455,10 @@ async function bootstrap() {
         // 同步遮罩首帧，与 7 份样式表并行拉取同步进行，消除样式加载期间原生第 0 页闪露
         mountBootVeil();
         await injectStyles();
-        document.documentElement.classList.add('st-modern-root');
-        document.body.classList.add('st-modern', 'st-shelf-open');
+        toggleClassIfChanged(document.documentElement, 'st-modern-root', true);
+        toggleClassIfChanged(document.body, 'st-modern', true);
+        toggleClassIfChanged(document.body, 'st-shelf-open', true);
+        syncLukerHostClasses();
         hydratePrefsFromSyncStore();
         const applyFastBlurFromPrefs = prefs => {
             syncFastBlur({
@@ -583,6 +597,7 @@ async function bootstrap() {
         unmountSkin();
         uninstallBackNavigation();
         uninstallWelcomeGuard();
+        clearLukerHostClasses();
         document.documentElement.classList.remove('st-modern-root');
         document.body.classList.remove('st-modern', 'st-shelf-open', 'st-shelf-exiting', 'st-ws-open', 'st-modal-open', 'st-skin-popup');
         state.booted = false;
@@ -603,6 +618,7 @@ function unmount() {
     destroyShelf();
     unmountWorkspace();
     unmountChrome();
+    clearLukerHostClasses();
     document.documentElement.classList.remove('st-modern-root');
     document.body.classList.remove('st-modern', 'st-shelf-open', 'st-shelf-exiting', 'st-ws-open', 'st-read-compact', 'st-modal-open', 'st-skin-popup', 'st-fast-blur');
     state.unsubFastBlurPrefs?.();

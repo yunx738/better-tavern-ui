@@ -12,7 +12,7 @@
 import { esc, getCtx } from '../shelf/util.js';
 
 const FALLBACK_VERSION = '0.6.0';
-const REPO_OWNER = 'sjuasie';
+const REPO_OWNER = 'yunx738';
 const REPO_NAME = 'better-tavern-ui';
 const DEFAULT_BRANCH = 'master';
 const DEFAULT_REPO_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}`;

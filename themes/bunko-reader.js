@@ -115,6 +115,7 @@ body:not(.st-shelf-open) {
     z-index: 3;
     display: flex !important;
     flex-direction: row !important;
+    flex-wrap: nowrap !important;
     align-items: center;
     gap: 10px;
     width: auto;
@@ -128,12 +129,21 @@ body:not(.st-shelf-open) {
     border-radius: 0;
     background: var(--ril-note-bg);
     box-shadow: var(--ril-note-shadow);
-    transform: rotate(-1.4deg);
-    transform-origin: 50px 21px;
+    /* 移除长聊天百条消息下的独立 transform 合成层开销 */
+    transform: none;
+}
+
+#chat .mes .mesAvatarWrapper::before {
+    display: none !important;
+    content: none !important;
+}
+
+#chat .mes .mesAvatarWrapper > * {
+    order: 0 !important;
 }
 
 #chat .mes[is_user='true'] .mesAvatarWrapper {
-    transform: rotate(1.4deg);
+    transform: none;
 }
 
 #chat .mes .mesAvatarWrapper .avatar,
@@ -145,12 +155,12 @@ body:not(.st-shelf-open) {
 }
 
 #chat .mes .mesAvatarWrapper .avatar {
-    transform: rotate(-6deg);
+    transform: none;
     box-shadow: ${avatarShadow};
 }
 
 #chat .mes[is_user='true'] .mesAvatarWrapper .avatar {
-    transform: rotate(6deg);
+    transform: none;
 }
 
 #chat .mes .mesAvatarWrapper .mesIDDisplay {
@@ -255,12 +265,11 @@ body:not(.st-shelf-open) {
     font-size: 11px;
     color: var(--ril-ink-soft);
     white-space: nowrap;
-    transform: rotate(-1.4deg);
-    transform-origin: -58px 8px;
+    transform: none;
 }
 
 #chat .mes[is_user='true'] .ch_name .timestamp {
-    transform: rotate(1.4deg);
+    transform: none;
 }
 
 #chat .mes .mes_text {
@@ -552,7 +561,7 @@ body:not(.st-shelf-open) {
     transition: max-height 0.35s ease;
 }
 
-#send_form:has(#send_textarea:focus-within) #qr--bar,
+#send_form:focus-within #qr--bar,
 #qr--bar:hover,
 #qr--bar:focus-within {
     max-height: 80px;

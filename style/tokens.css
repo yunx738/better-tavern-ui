@@ -331,6 +331,7 @@ body.st-modern.st-fast-blur #st-fast-blur-layer {
     inset: 0;
     z-index: 1;
     pointer-events: none;
+    background-image: var(--btu-fast-blur-bg, none);
     background-size: 100% 100%;
     background-position: center;
     background-repeat: no-repeat;
@@ -350,6 +351,7 @@ body.st-modern.st-fast-blur #st-fast-blur-layer .st-fb-fallback {
     position: absolute;
     inset: -24px;
     background-repeat: no-repeat;
+    filter: blur(var(--btu-fast-blur-radius, 0px));
     transform: translateZ(0);
     pointer-events: none;
 }
@@ -387,4 +389,34 @@ body.st-modern.st-fast-blur:not([data-popup-skin='glass']) :is(#options, #extens
 body.st-modern.st-fast-blur .popup[open]::backdrop {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+}
+
+/* Luker Lens 磨砂态兜底：禁止给 dialog.popup 本体加 transform/contain:layout/backdrop-filter，
+ * 以免破坏 Luker 重挂载的 #toast-container 视口锚定；同时屏蔽重复叠加的原生模糊伪层 */
+body.st-modern.st-luker dialog.popup:not(.transparent_dialogue_popup) {
+    transform: none;
+}
+
+body.st-modern.st-luker.st-skin-popup dialog.popup:not(.transparent_dialogue_popup):not(:has(#loader))::before {
+    content: none !important;
+    display: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+html.st-luker body.st-modern.st-fast-blur.st-luker-lens-blur dialog.popup:not(:has(#loader))::before,
+html.st-luker body.st-modern.st-fast-blur.st-luker-lens-blur :is(#qr--popout, .select2-dropdown) {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+/* 当 Luker Lens 自身已开启全屏渐变层与原生磨砂时，避免第三方菜单/下拉与皮肤再叠双层回读 */
+body.st-modern.st-luker-lens-blur:not(.st-skin-popup) :is(#options, #extensionsMenu, #character_context_menu, .list-group, #qr--popout, .select2-dropdown) {
+    backdrop-filter: blur(8px) !important;
+    -webkit-backdrop-filter: blur(8px) !important;
+}
+
+/* Luker CardApp 激活期间不干扰 #card-app-container 与原生菜单入口 */
+body.st-modern.st-luker-cardapp #st-shelf {
+    display: none !important;
 }

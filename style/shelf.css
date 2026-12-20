@@ -11,6 +11,7 @@ body.st-modern #st-shelf {
     z-index: 200;
     display: none;
     flex-direction: column;
+    contain: style;
     background: var(--sh-bg-main);
     color: var(--sh-fg);
     font-family: var(--st-font);
@@ -28,15 +29,15 @@ body.st-modern.st-shelf-open #st-shelf {
 /* 首页展示期间隐藏 #sheld：
  * TauriTavern 聊天 DOM 虚拟化处于有界挂载态（#chat[data-tt-chat-surface='bounded']）及退回第 0 页过渡期（st-shelf-exiting）
  * 严禁对 #sheld 施加 display: none，否则 #chat 几何尺寸塌陷为 0×0 会触发 TanStack Virtual
- * "Chat virtualizer is missing measurement" 故障；待原生 closeCurrentChat() -> resetEpoch()
- * 卸载虚拟化并移除该属性后，再自动移出布局与合成树（退出聊天仍走 closeCurrentChat 沙箱清理红线）。 */
-body.st-modern.st-shelf-open:not(.st-shelf-exiting) #sheld:not(:has(> #chat[data-tt-chat-surface='bounded'])) {
+ * "Chat virtualizer is missing measurement" 故障；Luker 无 TanStack Virtual，走零 :has() 快路径，且避开 CardApp 接管态。 */
+body.st-modern.st-shelf-open:not(.st-shelf-exiting):not(.st-luker) #sheld:not(:has(> #chat[data-tt-chat-surface='bounded'])),
+body.st-modern.st-luker.st-shelf-open:not(.st-shelf-exiting):not(.st-luker-cardapp) #sheld {
     display: none !important;
 }
 
-body.st-modern.st-shelf-open #sheld,
+body.st-modern.st-shelf-open:not(.st-luker-cardapp) #sheld,
 body.st-modern.st-shelf-open .welcomePanel,
-body.st-modern.st-shelf-open #chat {
+body.st-modern.st-shelf-open:not(.st-luker-cardapp) #chat {
     visibility: hidden !important;
     opacity: 0 !important;
     pointer-events: none !important;
@@ -800,7 +801,7 @@ body.st-modern #st-shelf .st-col-resizer span {
     height: 28px;
     border-radius: 3px;
     background: var(--sh-line-strong);
-    transition: background-color 120ms ease, height 120ms ease;
+    transition: background-color 120ms ease;
 }
 
 body.st-modern #st-shelf .st-col-resizer:hover span,
@@ -819,6 +820,7 @@ body.st-modern #st-shelf .st-main {
     min-width: 0;
     display: flex;
     flex-direction: column;
+    contain: style;
     background: var(--sh-bg-main);
 }
 
