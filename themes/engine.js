@@ -28,6 +28,7 @@ const POPUP_CONTAINERS =
 let cssLoadSeq = 0;
 let activeCssSkinId = '';
 let activeCssHref = '';
+let lastAppliedSkinSig = '';
 let appliedBodyAttrKeys = new Set();
 const skinAppliedListeners = new Set();
 
@@ -313,6 +314,7 @@ export function unmountSkin() {
     cssLoadSeq += 1;
     activeCssSkinId = '';
     activeCssHref = '';
+    lastAppliedSkinSig = '';
     document.getElementById(VARS_STYLE_ID)?.remove();
     removeSkinStylesheets();
     clearCustomBodyAttrs();
@@ -351,12 +353,20 @@ export function applySkin({
     forceReloadCss = false,
     cacheBust = '',
     prevNativeTheme = '',
+    onlyIfChanged = false,
 } = {}) {
     const prefs = getPrefs();
     const skinDesc = getSkinById(prefs.skin);
     const scope = prefs.skinScope === 'shell' ? 'shell' : 'all';
     const hasShell = Boolean(skinDesc?.capabilities?.shell);
     const hasReader = Boolean(skinDesc?.capabilities?.reader);
+    const rawOpts = hasShell ? getSkinOptions(skinDesc.id) : null;
+    const options = hasShell ? resolveSkinOptions(skinDesc, rawOpts) : null;
+    const nextSig = JSON.stringify([skinDesc.id, scope, hasShell, hasReader, options]);
+    if (onlyIfChanged && !forceReloadCss && !syncNative && nextSig === lastAppliedSkinSig) {
+        return Promise.resolve();
+    }
+    lastAppliedSkinSig = nextSig;
 
     const shSkin = hasShell ? skinDesc.id : '';
     const rdSkin = hasReader && scope === 'all' ? skinDesc.id : '';
@@ -376,7 +386,6 @@ export function applySkin({
     }
 
     if (hasShell) {
-        const options = resolveSkinOptions(skinDesc, getSkinOptions(skinDesc.id));
         const resolved = typeof skinDesc.resolveTokens === 'function' ? skinDesc.resolveTokens(options) : null;
         writeSkinVarRule(skinDesc.id, resolved);
         syncCustomBodyAttrs(skinDesc, options);

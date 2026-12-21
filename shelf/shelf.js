@@ -966,6 +966,7 @@ function applyMobTrayFoldVisuals({ keepFolding = false, deferHidden = false, sup
 }
 
 function measureMobTrayMetrics({ relayoutVirtual = true } = {}) {
+    if (state.rendering) return;
     const els = state.els;
     if (!els?.shelf || !els?.mobTray || !isShelfOpen()) return;
     if (!mobFold.isMobile || mobFold.mode !== 'scroll') return;
@@ -1424,8 +1425,9 @@ function readGridBaseStyles(grid, view) {
     }
     const prevTop = grid.style.paddingTop;
     const prevBot = grid.style.paddingBottom;
-    grid.style.paddingTop = '';
-    grid.style.paddingBottom = '';
+    // 仅在存在内联 padding 覆盖时才临时清空，避免冷缓存读取时无谓标脏样式触发全树重算
+    if (prevTop) grid.style.paddingTop = '';
+    if (prevBot) grid.style.paddingBottom = '';
     const cs = getComputedStyle(grid);
     const metrics = {
         basePadTop: Number.parseFloat(cs.paddingTop) || 0,
@@ -1435,8 +1437,8 @@ function readGridBaseStyles(grid, view) {
         rowGap: Number.parseFloat(cs.rowGap) || 0,
         colGap: Number.parseFloat(cs.columnGap) || 0,
     };
-    grid.style.paddingTop = prevTop;
-    grid.style.paddingBottom = prevBot;
+    if (prevTop) grid.style.paddingTop = prevTop;
+    if (prevBot) grid.style.paddingBottom = prevBot;
     vgrid.baseStyleCache.set(styleKey, metrics);
     return metrics;
 }
@@ -2073,10 +2075,19 @@ function render() {
     invalidateShelfSnap();
     const snap = getShelfSnap();
     const scrollTop = state.els.mainScroll.scrollTop;
-    renderTopbar();
-    renderSidebar(snap);
-    renderMain(snap);
-    state.els.mainScroll.scrollTop = scrollTop;
+    // 单次 render() 期间延迟托盘尺寸测量，把 3 次交叉读写强制回流合并为 1 次
+    state.rendering = true;
+    try {
+        renderTopbar();
+        renderSidebar(snap);
+        renderMain(snap);
+    } finally {
+        state.rendering = false;
+    }
+    measureMobTrayMetrics({ relayoutVirtual: false });
+    if (state.els.mainScroll.scrollTop !== scrollTop) {
+        state.els.mainScroll.scrollTop = scrollTop;
+    }
     syncMobTrayScrollAnchor();
     if (vgrid.active) renderVirtualWindow({ forceFull: false });
 }

@@ -1353,12 +1353,16 @@ function unbindThemeChromeObservers() {
 /*   - 拆分出非酒馆原生、非 TT 的社区扩展项（社区扩展按钮）                 */
 /* ------------------------------------------------------------------ */
 
-function isOwnElementHidden(el) {
+function isOwnElementHidden(el, csCache = null) {
     if (!(el instanceof HTMLElement)) return true;
     if (el.hidden || el.classList.contains('displayNone')) return true;
     if (el.style.display === 'none' || el.style.visibility === 'hidden') return true;
     try {
-        const cs = getComputedStyle(el);
+        let cs = csCache ? csCache.get(el) : null;
+        if (!cs) {
+            cs = getComputedStyle(el);
+            csCache?.set(el, cs);
+        }
         if (cs.display === 'none' || cs.visibility === 'hidden') return true;
     } catch {
         /* 忽略 */
@@ -1366,12 +1370,12 @@ function isOwnElementHidden(el) {
     return false;
 }
 
-function isMenuItemHidden(el, stopRoot = null) {
+function isMenuItemHidden(el, stopRoot = null, csCache = null) {
     if (!(el instanceof HTMLElement)) return true;
-    if (!(stopRoot instanceof HTMLElement)) return isOwnElementHidden(el);
+    if (!(stopRoot instanceof HTMLElement)) return isOwnElementHidden(el, csCache);
     let cur = el;
     while (cur instanceof HTMLElement && cur !== stopRoot) {
-        if (isOwnElementHidden(cur)) return true;
+        if (isOwnElementHidden(cur, csCache)) return true;
         cur = cur.parentElement;
     }
     return false;
@@ -1398,12 +1402,12 @@ function isNativeMenuElement(el, source) {
     return false;
 }
 
-function extractMenuIconClass(el) {
+function extractMenuIconClass(el, csCache = null) {
     const iconSelector = 'i, .fa-solid, .fa-regular, .fa-brands, .extensionsMenuExtensionButton';
     const candidates = [];
     if (el.matches(iconSelector)) candidates.push(el);
     for (const node of el.querySelectorAll(iconSelector)) {
-        if (node instanceof HTMLElement && !isMenuItemHidden(node, el)) {
+        if (node instanceof HTMLElement && !isMenuItemHidden(node, el, csCache)) {
             candidates.push(node);
         }
     }
@@ -1419,27 +1423,27 @@ function extractMenuIconClass(el) {
     return 'fa-solid fa-puzzle-piece';
 }
 
-function extractVisibleText(el) {
+function extractVisibleText(el, csCache = null) {
     if (!(el instanceof HTMLElement)) return '';
     let out = '';
     for (const node of el.childNodes) {
         if (node.nodeType === Node.TEXT_NODE) {
             out += node.nodeValue || '';
         } else if (node instanceof HTMLElement) {
-            if (NON_VISUAL_TAGS.has(node.tagName) || isOwnElementHidden(node)) continue;
-            out += extractVisibleText(node);
+            if (NON_VISUAL_TAGS.has(node.tagName) || isOwnElementHidden(node, csCache)) continue;
+            out += extractVisibleText(node, csCache);
         }
     }
     return out.replace(/\s+/g, ' ').trim();
 }
 
-function extractMenuLabel(el) {
-    const text = extractVisibleText(el);
+function extractMenuLabel(el, csCache = null) {
+    const text = extractVisibleText(el, csCache);
     if (text) return text;
     return String(el.getAttribute('title') || el.getAttribute('aria-label') || '').trim();
 }
 
-function collectTopLevelInteractiveItems(root, stopRoot) {
+function collectTopLevelInteractiveItems(root, stopRoot, csCache = null) {
     const all = [...root.querySelectorAll(INTERACTIVE_MENU_SELECTOR)];
     if (all.length === 0) return { hasAny: false, visible: [] };
     const matchedSet = new Set(all);
@@ -1456,7 +1460,7 @@ function collectTopLevelInteractiveItems(root, stopRoot) {
             parent = parent.parentElement;
         }
         if (hasMatchedAncestor) continue;
-        if (!isMenuItemHidden(el, stopRoot)) {
+        if (!isMenuItemHidden(el, stopRoot, csCache)) {
             visible.push(el);
         }
     }
@@ -1467,12 +1471,13 @@ function collectInputMenuEntries() {
     const ttDynamic = new Map();
     const community = [];
     const seenTargets = new Set();
+    const csCache = new Map();
 
     const pushCandidate = (el, source, stopRoot) => {
         if (!(el instanceof HTMLElement) || seenTargets.has(el)) return;
         if (el.classList.contains('extension_container')) return;
-        if (isMenuItemHidden(el, stopRoot)) return;
-        const label = extractMenuLabel(el);
+        if (isMenuItemHidden(el, stopRoot, csCache)) return;
+        const label = extractMenuLabel(el, csCache);
         if (!label) return;
 
         if (isTtMenuElement(el)) {
@@ -1482,7 +1487,7 @@ function collectInputMenuEntries() {
                 ttDynamic.set(key, {
                     key,
                     label,
-                    icon: extractMenuIconClass(el),
+                    icon: extractMenuIconClass(el, csCache),
                     targetEl: el,
                 });
             }
@@ -1494,7 +1499,7 @@ function collectInputMenuEntries() {
         community.push({
             key: el.id || `${source}:${label}:${community.length}`,
             label,
-            icon: extractMenuIconClass(el),
+            icon: extractMenuIconClass(el, csCache),
             targetEl: el,
         });
     };
@@ -1505,13 +1510,13 @@ function collectInputMenuEntries() {
         for (const child of [...extMenu.children]) {
             if (!(child instanceof HTMLElement) || NON_ITEM_TAGS.has(child.tagName)) continue;
             if (NATIVE_BUILTIN_WAND_CONTAINER_IDS.has(child.id)) continue;
-            if (isOwnElementHidden(child)) continue;
+            if (isOwnElementHidden(child, csCache)) continue;
 
             const isContainer =
                 child.classList.contains('extension_container') || NATIVE_WAND_SLOT_IDS.has(child.id);
 
             if (isContainer) {
-                const { visible } = collectTopLevelInteractiveItems(child, extMenu);
+                const { visible } = collectTopLevelInteractiveItems(child, extMenu, csCache);
                 for (const item of visible) pushCandidate(item, 'wand', extMenu);
 
                 // 兼容社区扩展在 .extension_container 下直放普通 <div>（无 .list-group-item / a / button）
@@ -1521,7 +1526,7 @@ function collectInputMenuEntries() {
                     if (sub.matches(INTERACTIVE_MENU_SELECTOR) || sub.querySelector(INTERACTIVE_MENU_SELECTOR)) {
                         continue;
                     }
-                    if (!isOwnElementHidden(sub)) pushCandidate(sub, 'wand', extMenu);
+                    if (!isOwnElementHidden(sub, csCache)) pushCandidate(sub, 'wand', extMenu);
                 }
                 continue;
             }
@@ -1531,7 +1536,7 @@ function collectInputMenuEntries() {
                 continue;
             }
 
-            const { hasAny, visible } = collectTopLevelInteractiveItems(child, extMenu);
+            const { hasAny, visible } = collectTopLevelInteractiveItems(child, extMenu, csCache);
             if (hasAny) {
                 for (const item of visible) pushCandidate(item, 'wand', extMenu);
             } else {
@@ -1546,11 +1551,11 @@ function collectInputMenuEntries() {
     if (optContent instanceof HTMLElement) {
         for (const child of [...optContent.children]) {
             if (!(child instanceof HTMLElement) || NON_ITEM_TAGS.has(child.tagName)) continue;
-            if (isOwnElementHidden(child)) continue;
+            if (isOwnElementHidden(child, csCache)) continue;
             if (child.matches(`${INTERACTIVE_MENU_SELECTOR}, .interactable`)) {
                 pushCandidate(child, 'options', optContent);
             } else {
-                const { visible } = collectTopLevelInteractiveItems(child, optContent);
+                const { visible } = collectTopLevelInteractiveItems(child, optContent, csCache);
                 for (const item of visible) pushCandidate(item, 'options', optContent);
             }
         }
@@ -2800,10 +2805,20 @@ export function syncReadingAnchors(arg) {
     });
 }
 
+let lastResizeW = -1;
+let lastResizeH = -1;
+
 function handleWindowResize() {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    if (lastResizeW >= 0 && Math.abs(vw - lastResizeW) < 1 && Math.abs(vh - lastResizeH) < 1) {
+        return;
+    }
+    lastResizeW = vw;
+    lastResizeH = vh;
     syncReadingAnchors();
     if (activeRailMenu) renderRailPopupMenu(activeRailMenu);
-    if (window.innerWidth > 768 && rail?.classList.contains('is-mob-hub-open')) {
+    if (vw > 768 && rail?.classList.contains('is-mob-hub-open')) {
         setMobileHubOpen(false);
     }
 }

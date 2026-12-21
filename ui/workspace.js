@@ -559,19 +559,20 @@ function collectWorkspaceCollapsibles() {
     if (!stage || state.activeModule === 'worldinfo') {
         return { drawers: [], details: [] };
     }
+    const csCache = new Map();
     const rootScope = state.hosted?.node || stage;
-    const scopeVisible = isRenderedElement(rootScope, true);
+    const scopeVisible = isRenderedElement(rootScope, true, csCache);
 
     const drawers = [...rootScope.querySelectorAll('.inline-drawer')].filter(d => {
         if (!(d instanceof HTMLElement) || d.closest('.st-ws-paged-hidden')) return false;
-        if (!isRenderedElement(d, scopeVisible)) return false;
+        if (!isRenderedElement(d, scopeVisible, csCache)) return false;
         const parts = getInlineDrawerParts(d);
         return Boolean(parts?.toggle);
     });
 
     const details = [...rootScope.querySelectorAll('details')].filter(det => {
         if (!(det instanceof HTMLDetailsElement) || det.closest('.st-ws-paged-hidden')) return false;
-        if (!isRenderedElement(det, scopeVisible)) return false;
+        if (!isRenderedElement(det, scopeVisible, csCache)) return false;
         return Boolean(det.querySelector(':scope > summary'));
     });
 
@@ -657,26 +658,37 @@ function toggleAllWorkspaceCollapsibles() {
     }
 }
 
-function isIgnorableNode(el) {
+function getCachedStyle(el, csCache) {
+    if (!csCache) return getComputedStyle(el);
+    let cs = csCache.get(el);
+    if (!cs) {
+        cs = getComputedStyle(el);
+        csCache.set(el, cs);
+    }
+    return cs;
+}
+
+function isIgnorableNode(el, csCache = null) {
     if (!(el instanceof HTMLElement)) return true;
     const tag = el.tagName.toUpperCase();
     if (['TEMPLATE', 'SCRIPT', 'STYLE', 'LINK', 'META', 'BR', 'HR'].includes(tag)) return true;
     if (el.hidden || /_template$/i.test(el.id || '')) return true;
     if (el.style.display === 'none') return true;
-    const cs = getComputedStyle(el);
-    if (cs.display === 'none' || cs.visibility === 'hidden') return true;
+    // 先判空叶子节点，避免对大量空装饰/占位节点无谓触发 getComputedStyle
     if (el.children.length === 0 && el.textContent.trim().length === 0) return true;
+    const cs = getCachedStyle(el, csCache);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return true;
     return false;
 }
 
 /* 兼容契约 #5：保留 getClientRects() 过滤隐藏页签，同时穿透 TauriTavern 的 display:contents 扩展容器 */
-function isRenderedElement(el, scopeVisible = true) {
-    if (!(el instanceof HTMLElement) || isIgnorableNode(el)) return false;
+function isRenderedElement(el, scopeVisible = true, csCache = null) {
+    if (!(el instanceof HTMLElement) || isIgnorableNode(el, csCache)) return false;
     if (!scopeVisible) return true;
     if (el.getClientRects().length > 0) return true;
-    if (getComputedStyle(el).display !== 'contents') return false;
+    if (getCachedStyle(el, csCache).display !== 'contents') return false;
     for (const child of el.children) {
-        if (child instanceof HTMLElement && isRenderedElement(child, true)) return true;
+        if (child instanceof HTMLElement && isRenderedElement(child, true, csCache)) return true;
     }
     return false;
 }

@@ -10,6 +10,7 @@
 
 let colorCanvasCtx = null;
 let paletteRafId = 0;
+let paletteRanThisTick = false;
 let appliedVars = Object.create(null);
 
 export const LUKER_INTERNAL_OVERLAY_SELECTOR =
@@ -201,7 +202,8 @@ function parseCssColor(raw) {
 
 function readVarColor(varName, bodyCs, rootCs, depth = 0) {
     if (depth > 3) return null;
-    const raw = (bodyCs.getPropertyValue(varName) || rootCs.getPropertyValue(varName) || '').trim();
+    // CSS 自定义属性天然继承至 body，避免每次对空值重复触发 rootCs.getPropertyValue 二次查询
+    const raw = (bodyCs.getPropertyValue(varName) || '').trim();
     if (!raw) return null;
     const varMatch = raw.match(/^var\(\s*(--[^,\s)]+)\s*(?:,\s*(.+))?\)$/);
     if (varMatch) {
@@ -212,17 +214,15 @@ function readVarColor(varName, bodyCs, rootCs, depth = 0) {
     return parseCssColor(raw);
 }
 
-function sampleElementBg(selector) {
-    const el = document.querySelector(selector);
+function getElComputedStyle(id) {
+    const el = document.getElementById(id);
     if (!el) return null;
-    const c = toRgba(getComputedStyle(el).backgroundColor);
-    return c && c.a > 0.04 ? c : null;
+    return getComputedStyle(el);
 }
 
-function sampleElementColor(selector, prop = 'color') {
-    const el = document.querySelector(selector);
-    if (!el) return null;
-    const c = toRgba(getComputedStyle(el)[prop]);
+function parseCsColor(cs, prop) {
+    if (!cs) return null;
+    const c = toRgba(cs[prop]);
     return c && c.a > 0.04 ? c : null;
 }
 
@@ -319,6 +319,7 @@ export function resetThemePaletteCache() {
         cancelAnimationFrame(paletteRafId);
         paletteRafId = 0;
     }
+    paletteRanThisTick = false;
     for (const k of Object.keys(appliedVars)) {
         document.body?.style?.removeProperty(k);
     }
@@ -328,9 +329,18 @@ export function resetThemePaletteCache() {
 /**
  * 1) 为首页/工作台合成跟随酒馆主题与社区自定义 CSS 的三层色阶（--sh-*，仅同步配色，不透传布局/圆角）；
  * 2) 独立采集酒馆当前主题 + 自定义 CSS（或内置阅读主题）的实时色彩写入 --rd-*；
- * 3) 全程零 DOM 探针增删 + Diff 增量写入，避免切主题时触发多次全树强制样式重算。
+ * 3) 全程零 DOM 探针增删 + 同帧短路去重 + 样式复用 + Diff 增量写入，避免触发多次全树强制样式重算。
  */
-export function applyThemePalette() {
+export function applyThemePalette({ force = false } = {}) {
+    if (!force && paletteRanThisTick) return;
+    if (paletteRafId) {
+        cancelAnimationFrame(paletteRafId);
+        paletteRafId = 0;
+    }
+    paletteRanThisTick = true;
+    queueMicrotask(() => {
+        paletteRanThisTick = false;
+    });
     try {
         const body = document.body;
         const hasBuiltinReadTheme = Boolean(body.dataset.rdSkin);
@@ -356,15 +366,17 @@ export function applyThemePalette() {
         );
         const communityFg = readFirstVarColor(['--ui-text-primary', '--izumi-ink', '--ds-text-primary'], bodyCs, rootCs);
 
-        // 采样实际阅读区背景与文字（--rd-* 始终跟随阅读舞台真实色彩）
-        const customChatBg = sampleElementBg('#chat') || sampleElementBg('#sheld');
-        const customFormBg = sampleElementBg('#send_form') || sampleElementBg('#form_sheld');
+        // 采样实际阅读区背景与文字（每个元素仅调用一次 getComputedStyle 并复用）
+        const chatCs = getElComputedStyle('chat');
+        const customChatBg = parseCsColor(chatCs, 'backgroundColor') || parseCsColor(getElComputedStyle('sheld'), 'backgroundColor');
+        const formCs = getElComputedStyle('send_form');
+        const customFormBg = parseCsColor(formCs, 'backgroundColor') || parseCsColor(getElComputedStyle('form_sheld'), 'backgroundColor');
         const customBorder =
-            sampleElementColor('#send_form', 'borderColor') ||
+            parseCsColor(formCs, 'borderColor') ||
             readFirstVarColor(['--ui-border-color', '--izumi-border', '--SmartThemeBorderColor'], bodyCs, rootCs);
         const smartBodyFg = readVarColor('--SmartThemeBodyColor', bodyCs, rootCs);
         const customFg =
-            sampleElementColor('#chat', 'color') ||
+            parseCsColor(chatCs, 'color') ||
             smartBodyFg ||
             communityFg || { r: 238, g: 238, b: 242, a: 1 };
 

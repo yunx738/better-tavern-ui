@@ -259,14 +259,28 @@ function bindEvents(ctx) {
     const et = ctx?.eventTypes;
     if (!es || !et) return;
 
-    let scheduled = false;
+    let refreshTimer = 0;
+    let refreshRaf = 0;
+    state.cancelScheduledRefresh = () => {
+        if (refreshTimer) {
+            clearTimeout(refreshTimer);
+            refreshTimer = 0;
+        }
+        if (refreshRaf) {
+            cancelAnimationFrame(refreshRaf);
+            refreshRaf = 0;
+        }
+    };
     const scheduleRefresh = () => {
-        if (scheduled) return;
-        scheduled = true;
-        queueMicrotask(() => {
-            scheduled = false;
-            refreshShelf();
-        });
+        if (refreshTimer || refreshRaf) return;
+        // 合并启动期/批量角色操作连发的 REFRESH_EVENTS，避免连续同步重建整个书架 DOM
+        refreshTimer = window.setTimeout(() => {
+            refreshTimer = 0;
+            refreshRaf = requestAnimationFrame(() => {
+                refreshRaf = 0;
+                refreshShelf();
+            });
+        }, 80);
     };
 
     for (const key of REFRESH_EVENTS) {
@@ -338,7 +352,8 @@ function bindEvents(ctx) {
         syncLukerHostClasses();
         hydratePrefsFromSyncStore();
         applyBenchDiversifyIfEnabled(getCtx());
-        void applySkin();
+        // 仅在皮肤 ID/作用域/参数真正变化时才重跑 applySkin，避免外部插件保存设置触发全站色板重算风暴
+        void applySkin({ onlyIfChanged: true });
         refreshFastBlur();
         scheduleRefresh();
         notifySyncStoreChanged();
@@ -367,6 +382,8 @@ function bindEvents(ctx) {
 }
 
 function unbindEvents() {
+    state.cancelScheduledRefresh?.();
+    state.cancelScheduledRefresh = null;
     for (const [es, name, fn] of state.boundEvents) {
         try {
             es.removeListener?.(name, fn);
@@ -472,15 +489,14 @@ async function bootstrap() {
         state.unsubSkinApplied?.();
         state.unsubSkinApplied = onSkinApplied(detail => {
             if (detail?.phase === 'ready') {
-                applyThemePalette();
                 syncReadingAnchors();
+                // 统一交由防抖合帧入口刷新色板与边栏，消除同帧 applyThemePalette 双重全量样式重算
                 scheduleSyncThemeChrome({ refreshPalette: true });
                 refreshFastBlur();
                 if (detail.nativeSwitched || detail.skinId === 'theme') {
                     clearTimeout(state.skinSettleTimer);
                     state.skinSettleTimer = window.setTimeout(() => {
                         state.skinSettleTimer = 0;
-                        applyThemePalette();
                         syncReadingAnchors();
                         scheduleSyncThemeChrome({ refreshPalette: true });
                         refreshFastBlur();
@@ -488,9 +504,8 @@ async function bootstrap() {
                 }
                 return;
             }
-            scheduleThemePalette();
             syncReadingAnchors();
-            scheduleSyncThemeChrome();
+            scheduleSyncThemeChrome({ refreshPalette: true });
             refreshFastBlur();
         });
         installNativeThemeChangeListener({
