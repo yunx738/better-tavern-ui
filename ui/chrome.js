@@ -1155,6 +1155,9 @@ export function syncThemeChromeVisuals({ refreshPalette = false } = {}) {
 }
 
 let themeSyncNeedsPalette = false;
+let cachedReadInsets = null;
+let cachedReadInsetsKey = '';
+let inputMenuDirty = false;
 
 export function scheduleSyncThemeChrome({ refreshPalette = false } = {}) {
     if (refreshPalette) themeSyncNeedsPalette = true;
@@ -1204,10 +1207,24 @@ function handleThemeSelectChange(event) {
     }
 }
 
+function isVolatileRootClass(cls) {
+    return (
+        cls === 'st-luker' ||
+        cls === 'st-modern-root' ||
+        /(?:^|[-_])(keyboard|kb|composing|typing|composer|focused)(?:$|[-_])/i.test(cls)
+    );
+}
+
+function isVolatileRootStyleProp(prop) {
+    return /^--(?:btu-|st-read-|st-rl-|st-rr-|vh$|dvh$|svh$|lvh$|app-height$|visual-viewport-|vv-|kb-|keyboard-|composer-|send-|input-|textarea-|safe-area-|luker-(?:kb|vv|vh|composer|keyboard))/i.test(
+        prop,
+    );
+}
+
 function readExternalRootClassSig() {
     const el = document.documentElement;
     if (!el?.classList) return '';
-    return [...el.classList].filter(c => c !== 'st-luker' && c !== 'st-modern-root').sort().join(' ');
+    return [...el.classList].filter(c => !isVolatileRootClass(c)).sort().join(' ');
 }
 
 function readExternalRootStyleSig() {
@@ -1216,7 +1233,7 @@ function readExternalRootStyleSig() {
     let out = '';
     for (let i = 0; i < s.length; i++) {
         const prop = s[i];
-        if (prop.startsWith('--btu-')) continue;
+        if (isVolatileRootStyleProp(prop)) continue;
         out += `${prop}:${s.getPropertyValue(prop)};`;
     }
     return out;
@@ -1337,6 +1354,9 @@ function unbindThemeChromeObservers() {
     builtinThemeObserver?.disconnect();
     builtinThemeObserver = null;
     themeSyncNeedsPalette = false;
+    cachedReadInsets = null;
+    cachedReadInsetsKey = '';
+    inputMenuDirty = false;
     if (themeSyncTimer) {
         clearTimeout(themeSyncTimer);
         themeSyncTimer = 0;
@@ -1587,6 +1607,7 @@ function collectInputMenuEntries() {
 
 function syncCommunityMenuButtonVisibility() {
     if (!railExtMenuBtn) return;
+    inputMenuDirty = false;
     const { community } = collectInputMenuEntries();
     railExtMenuBtn.hidden = community.length === 0;
     if (railExtMenuBtn.hidden && activeRailMenu === 'community') {
@@ -1595,9 +1616,17 @@ function syncCommunityMenuButtonVisibility() {
 }
 
 function scheduleSyncInputMenuButtons() {
+    if (!document.body.classList.contains('st-shelf-open') && !activeRailMenu) {
+        inputMenuDirty = true;
+        return;
+    }
     if (inputMenuSyncRaf) return;
     inputMenuSyncRaf = requestAnimationFrame(() => {
         inputMenuSyncRaf = 0;
+        if (!document.body.classList.contains('st-shelf-open') && !activeRailMenu) {
+            inputMenuDirty = true;
+            return;
+        }
         syncCommunityMenuButtonVisibility();
         if (activeRailMenu) renderRailPopupMenu(activeRailMenu);
     });
@@ -2316,28 +2345,34 @@ function getReaderLayoutSignature(prefs = getPrefs(), { compact = false, isPcVie
     ].join('|');
 }
 
-function measureReaderViewport() {
-    const vw = Math.max(260, window.innerWidth || document.documentElement.clientWidth || 390);
-    const vh = Math.max(320, window.innerHeight || document.documentElement.clientHeight || 780);
+function measureReaderViewport(cachedGeom = null) {
+    const vw = cachedGeom?.vw ?? Math.max(260, window.innerWidth || document.documentElement.clientWidth || 390);
+    const vh = cachedGeom?.vh ?? Math.max(320, window.innerHeight || document.documentElement.clientHeight || 780);
+    const insetsKey = `${vw}x${vh}|${edgeMode ? 1 : 0}`;
     let topInset = 0;
     let bottomInset = 0;
-    if (readLeft) {
+    if (cachedReadInsets && cachedReadInsetsKey === insetsKey) {
+        topInset = cachedReadInsets.topInset;
+        bottomInset = cachedReadInsets.bottomInset;
+    } else if (readLeft) {
         try {
             const cs = getComputedStyle(readLeft);
             const t = Number.parseFloat(cs.scrollMarginTop);
             const b = Number.parseFloat(cs.scrollMarginBottom);
             if (Number.isFinite(t)) topInset = Math.max(0, t);
             if (Number.isFinite(b)) bottomInset = Math.max(0, b);
+            cachedReadInsets = { topInset, bottomInset };
+            cachedReadInsetsKey = insetsKey;
         } catch {
             /* 忽略 */
         }
     }
-    const formSheld = document.getElementById('form_sheld');
-    const formRect = formSheld?.getBoundingClientRect();
+    const formRect = cachedGeom && 'formRect' in cachedGeom
+        ? cachedGeom.formRect
+        : document.getElementById('form_sheld')?.getBoundingClientRect();
     const formTop = formRect && formRect.height > 0 && formRect.top > 120 ? formRect.top : vh - bottomInset;
 
-    const sheld = document.getElementById('sheld');
-    const sheldRect = sheld?.getBoundingClientRect();
+    const sheldRect = cachedGeom?.sheldRect ?? document.getElementById('sheld')?.getBoundingClientRect();
     const sheldLeft = sheldRect && sheldRect.width >= 120 ? sheldRect.left : Math.round(vw * 0.2);
     const sheldRight = sheldRect && sheldRect.width >= 120 ? sheldRect.right : Math.round(vw * 0.8);
 
@@ -2414,14 +2449,14 @@ function applyReaderBarCoords(
     setStylePropIfChanged(el, `--${prefix}-max-h`, `${rect.maxH}px`);
 }
 
-function updateReaderLayout(prefs = getPrefs()) {
+function updateReaderLayout(prefs = getPrefs(), cachedGeom = null) {
     if (!readLeft || !readRight) {
         lastMobLayout = null;
         clearReaderLayoutStyles();
         return;
     }
 
-    const { viewport, measures } = measureReaderViewport();
+    const { viewport, measures } = measureReaderViewport(cachedGeom);
 
     if (!edgeMode) {
         const layout = solveDesktopReaderLayout(prefs, viewport, measures);
@@ -2442,8 +2477,8 @@ function updateReaderLayout(prefs = getPrefs()) {
             vh: viewport.height,
             anchorRightVertical: false,
         });
-        readLeft.style.setProperty('--st-read-left-x', `${layout.nav.x}px`);
-        readRight.style.setProperty('--st-read-right-x', `${layout.set.x}px`);
+        setStylePropIfChanged(readLeft, '--st-read-left-x', `${layout.nav.x}px`);
+        setStylePropIfChanged(readRight, '--st-read-right-x', `${layout.set.x}px`);
         return;
     }
 
@@ -2487,8 +2522,12 @@ function scheduleIdleFade() {
     }
 }
 
-function applyEdgeCollapseState() {
+function applyEdgeCollapseState({ layoutOnly = false, cachedGeom = null } = {}) {
     if (!readLeft || !readRight) return;
+    if (layoutOnly) {
+        updateReaderLayout(undefined, cachedGeom);
+        return;
+    }
     toggleClassIfChanged(document.body, 'st-read-edge-mode', edgeMode);
 
     if (!edgeMode) {
@@ -2496,7 +2535,7 @@ function applyEdgeCollapseState() {
         toggleClassIfChanged(document.body, 'st-read-edge-collapsed', false);
         readLeft.classList.remove('is-collapsed', 'is-idle', 'is-guided');
         readRight.classList.remove('is-collapsed');
-        updateReaderLayout();
+        updateReaderLayout(undefined, cachedGeom);
         if (activeHintMode === 'mob') hideReadHint(false);
         refreshFloatingWidgets();
         return;
@@ -2505,7 +2544,7 @@ function applyEdgeCollapseState() {
     toggleClassIfChanged(document.body, 'st-read-edge-collapsed', edgeCollapsed);
     toggleClassIfChanged(readLeft, 'is-collapsed', edgeCollapsed);
     toggleClassIfChanged(readRight, 'is-collapsed', edgeCollapsed);
-    updateReaderLayout();
+    updateReaderLayout(undefined, cachedGeom);
     scheduleIdleFade();
     if (!edgeCollapsed) {
         refreshFloatingWidgets();
@@ -2759,7 +2798,8 @@ export function syncReadingAnchors(arg) {
         const rightX = Math.min(vw - rightW - 8, Math.round(rect.right + gap));
 
         const formEl = document.getElementById('form_sheld');
-        const formTop = formEl ? Math.round(formEl.getBoundingClientRect().top) : vh;
+        const formRect = formEl ? formEl.getBoundingClientRect() : null;
+        const formTop = formRect ? Math.round(formRect.top) : vh;
         const sheldL = Math.round(rect.left);
         const sheldR = Math.round(rect.right);
         const sheldW = Math.round(rect.width);
@@ -2799,9 +2839,13 @@ export function syncReadingAnchors(arg) {
         setStylePropIfChanged(readLeft, '--st-read-left-x', `${leftX}px`);
         setStylePropIfChanged(readRight, '--st-read-right-x', `${rightX}px`);
 
-        applyEdgeCollapseState();
-        if (!edgeMode || !edgeCollapsed) refreshFloatingWidgets();
-        maybeShowReadHint();
+        const modeChanged = wasEdge !== edgeMode || enteredRead || needCollapseInit;
+        const cachedGeom = { sheldRect: rect, formRect, vw, vh };
+        applyEdgeCollapseState({ layoutOnly: !modeChanged && !force, cachedGeom });
+        if (!modeChanged && !force && (!edgeMode || !edgeCollapsed)) {
+            refreshFloatingWidgets();
+        }
+        if (modeChanged || force) maybeShowReadHint();
     });
 }
 
@@ -2816,6 +2860,8 @@ function handleWindowResize() {
     }
     lastResizeW = vw;
     lastResizeH = vh;
+    cachedReadInsets = null;
+    cachedReadInsetsKey = '';
     syncReadingAnchors();
     if (activeRailMenu) renderRailPopupMenu(activeRailMenu);
     if (vw > 768 && rail?.classList.contains('is-mob-hub-open')) {
@@ -3178,7 +3224,7 @@ export function setChromeMode(mode) {
     } else {
         justEnteredRead = false;
         hideReadHint(false);
-        syncCommunityMenuButtonVisibility();
+        if (inputMenuDirty || !railExtMenuBtn) syncCommunityMenuButtonVisibility();
     }
 }
 

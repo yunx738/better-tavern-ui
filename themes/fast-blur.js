@@ -39,6 +39,7 @@ const state = {
     lastRenderKey: '',
     lastClipSig: '',
     lastClipRect: null,
+    radiusCache: null,
     usingFallback: false,
     imgCacheUrl: '',
     imgCacheEl: null,
@@ -743,10 +744,17 @@ function syncStageClipNow() {
         return;
     }
 
-    const tl = readRadiusToken(chat || sheld, 'borderTopLeftRadius');
-    const tr = readRadiusToken(chat || sheld, 'borderTopRightRadius');
-    const br = readRadiusToken(sendForm || chat || sheld, 'borderBottomRightRadius');
-    const bl = readRadiusToken(sendForm || chat || sheld, 'borderBottomLeftRadius');
+    let radii = state.radiusCache;
+    if (!radii) {
+        radii = {
+            tl: readRadiusToken(chat || sheld, 'borderTopLeftRadius'),
+            tr: readRadiusToken(chat || sheld, 'borderTopRightRadius'),
+            br: readRadiusToken(sendForm || chat || sheld, 'borderBottomRightRadius'),
+            bl: readRadiusToken(sendForm || chat || sheld, 'borderBottomLeftRadius'),
+        };
+        state.radiusCache = radii;
+    }
+    const { tl, tr, br, bl } = radii;
 
     const isFullRect =
         insetTop === 0 &&
@@ -798,7 +806,10 @@ function bindSheldObservers(sheld) {
         if (sendForm) state.sheldObserver.observe(sendForm);
     }
     if (typeof MutationObserver === 'function') {
-        state.sheldMutationObserver = new MutationObserver(() => scheduleSyncClip());
+        state.sheldMutationObserver = new MutationObserver(() => {
+            state.radiusCache = null;
+            scheduleSyncClip();
+        });
         state.sheldMutationObserver.observe(sheld, { attributes: true, attributeFilter: ['style', 'class'] });
     }
 }
@@ -814,6 +825,7 @@ function installObservers() {
 
     if (document.documentElement && typeof MutationObserver === 'function') {
         state.rootObserver = new MutationObserver(() => {
+            state.radiusCache = null;
             scheduleRender();
             scheduleSyncClip();
         });
@@ -821,13 +833,17 @@ function installObservers() {
     }
 
     if (document.body && typeof MutationObserver === 'function') {
-        state.bodyObserver = new MutationObserver(() => scheduleSyncClip());
+        state.bodyObserver = new MutationObserver(() => {
+            state.radiusCache = null;
+            scheduleSyncClip();
+        });
         state.bodyObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
     }
 
     bindSheldObservers(document.getElementById('sheld'));
 
     state.resizeHandler = () => {
+        state.radiusCache = null;
         scheduleSyncClip();
         clearTimeout(state.resizeTimer);
         state.resizeTimer = window.setTimeout(() => scheduleRender(), RESIZE_DEBOUNCE_MS);
@@ -847,6 +863,7 @@ function uninstallObservers() {
     state.sheldMutationObserver?.disconnect();
     state.sheldMutationObserver = null;
     state.observedSheld = null;
+    state.radiusCache = null;
 
     if (state.resizeHandler) {
         window.removeEventListener('resize', state.resizeHandler);

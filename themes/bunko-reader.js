@@ -548,6 +548,10 @@ body:not(.st-shelf-open) {
 
 #qr--bar {
     max-height: 0;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateY(4px);
     overflow-y: hidden;
     position: absolute !important;
     bottom: 100%;
@@ -558,15 +562,20 @@ body:not(.st-shelf-open) {
     border: 1px solid var(--ril-ink-faint);
     border-bottom: none;
     background: var(--ril-paper) !important;
-    transition: max-height 0.35s ease;
+    transition: opacity 0.16s ease, transform 0.16s ease, visibility 0s linear 0.16s;
 }
 
 #send_form:focus-within #qr--bar,
 #qr--bar:hover,
 #qr--bar:focus-within {
     max-height: 80px;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: translateY(0);
     z-index: 100;
     overflow-y: auto;
+    transition: opacity 0.16s ease, transform 0.16s ease, visibility 0s;
 }
 
 #qr--bar .menu_button {
