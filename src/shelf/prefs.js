@@ -9,7 +9,7 @@
  *     · 若为老版本首次升级且同步桶尚无 prefs，自动将本地 localStorage 中的旧设定无感迁移至同步桶。
  */
 
-import { isSyncStoreReady, getSyncedPrefs, writeSyncedPrefs } from './sync-store.js';
+import { BACKUP_TAG_NAME, isSyncStoreReady, getSyncedPrefs, writeSyncedPrefs } from './sync-store.js';
 import {
     MOB_TAB_SIDES,
     MOB_BAR_DIRS,
@@ -28,7 +28,7 @@ const STORAGE_KEY = 'better-tavern-ui:prefs:v6';
 const LEGACY_STORAGE_KEY = 'st-modern-ui:prefs:v6';
 export const SHELF_MOB_TOOLBAR_MODES = new Set(['scroll', 'button', 'fixed']);
 
-const READ_CHROME_THEMES = new Set(['plugin', 'tavern']);
+const FX_LEVELS = new Set(['dynamic', 'static', 'off']);
 const READ_IDLE_HIDE_SECS = new Set([0, 3, 5, 10, 15]);
 
 export const DEFAULTS = {
@@ -53,11 +53,13 @@ export const DEFAULTS = {
     mobWsSettingsAutoOpenSub: false, // 手机端打开其他设置页时默认展开左侧大纲目录栏
     mobHubLayout: 'grid', // grid (多行网格) | list (竖向列表) —— 手机端底栏「酒馆」弹出样式
     clickAction: 'open', // open | detail
-    skin: 'theme', // 已注册的皮肤 ID（如 theme | light | paper | glass）
+    skin: 'theme', // 已注册的皮肤 ID（如 theme | light | paper | glass | cat | anime）
     skinScope: 'all', // all(全部界面) | shell(仅书架) —— 仅支持阅读页的皮肤生效
-    skinOptions: {}, // 按 skinId 隔离的单皮肤专属配置（如文库纸日夜配色、液态玻璃色板/自定义色/明暗/底板）
+    skinOptions: {}, // 按 skinId 隔离的单皮肤专属配置（如配色变体、自定义色、特效、明暗）
+    fxLevel: 'dynamic', // 书架氛围特效档位：dynamic (动态) | static (静态) | off (关闭)
+    onboardingDone: false, // 是否已完成首次使用引导
     prevNativeTheme: '', // 切至内置全开启主题前记住的原酒馆主题名，便于切回时自动还原
-    syncThemeChrome: true, // 跟随主题时同步社区主题的顶/边栏样式与自定义图标（仅锁定位置与盒模型，关闭则退回统一原生图标）
+    syncThemeChrome: true, // 跟随酒馆主题时同步社区主题的顶/边栏样式与图标（关闭则退回统一原生样式）
     showBadge: true,
     showTime: true,
     manageFloatingWidgets: false, // 实验性：自动整理收纳社区工具悬浮按钮（默认关闭）
@@ -92,10 +94,10 @@ export const DEFAULTS = {
     readBlankTapMode: 'single', // 上下阅读栏点击聊天空白处显隐：single (默认单击) | double | off
     readSelectionToolbar: true, // 阅读页划词工具栏与高亮笔记
     readExitTwoStep: true, // 隐藏态点击左上返回键先展开工具栏，再点一次返回书架
-    readChromeThemeSource: 'plugin', // 阅读页顶栏/底栏配色来源：plugin (跟随插件主题) | tavern (跟随酒馆主题)
     readSetFoldEnabled: true, // 将低频设置项折叠至「更多」弹层（整合单栏与分体双栏共用）
     readSetOrder: [...DEFAULT_READ_SET_ORDER], // 阅读页设置项排列顺序
     readSetFolded: [...DEFAULT_READ_SET_FOLDED], // 折叠至「更多」弹层的设置项 ID 列表
+    hiddenTags: [BACKUP_TAG_NAME], // 首页书架默认隐藏的标签名列表（仅影响首页书架展示）
 };
 
 let cache = null;
@@ -165,6 +167,20 @@ function sameStringArray(a, b) {
     return true;
 }
 
+function sanitizeHiddenTags(raw) {
+    if (!Array.isArray(raw)) return [BACKUP_TAG_NAME];
+    const out = [];
+    const seen = new Set();
+    for (const item of raw) {
+        if (typeof item !== 'string') continue;
+        const name = item === BACKUP_TAG_NAME ? BACKUP_TAG_NAME : item.trim();
+        if (!name || seen.has(name)) continue;
+        seen.add(name);
+        out.push(name);
+    }
+    return out;
+}
+
 function sanitizeOverrides(raw) {
     if (!raw || typeof raw !== 'object') return {};
     const out = {};
@@ -183,6 +199,8 @@ function sanitizeOverrides(raw) {
             out.readSetOrder = sanitizeReadSetOrder(val);
         } else if (key === 'readSetFolded') {
             out.readSetFolded = sanitizeReadSetFolded(val);
+        } else if (key === 'hiddenTags') {
+            if (Array.isArray(val)) out.hiddenTags = sanitizeHiddenTags(val);
         } else if (typeof def === 'boolean') {
             out[key] = Boolean(val);
         } else if (typeof def === 'number') {
@@ -194,7 +212,7 @@ function sanitizeOverrides(raw) {
             }
         }
     }
-    // 兼容旧版独立 dusk 皮肤：平滑合并至文库纸夜间配色（skin: 'paper', skinOptions.paper.variant: 'dusk'）
+    // 兼容旧版独立 dusk 皮肤与早期猫猫命名：平滑合并至皮肤变体模型
     if (out.skin === 'dusk') {
         out.skin = 'paper';
         out.skinOptions = {
@@ -204,6 +222,19 @@ function sanitizeOverrides(raw) {
                 variant: 'dusk',
             },
         };
+    } else if (out.skin === 'palico' || out.skin === 'bluecat') {
+        const legacyCatVariant = out.skin;
+        out.skin = 'cat';
+        out.skinOptions = {
+            ...(out.skinOptions || {}),
+            cat: {
+                ...(out.skinOptions?.cat || {}),
+                variant: legacyCatVariant,
+            },
+        };
+    }
+    if (out.fxLevel && !FX_LEVELS.has(out.fxLevel)) {
+        delete out.fxLevel;
     }
     // 兼容老版本 skinScope（both / read 均平滑迁移为 all，已彻底移除「仅阅读页」）
     if (out.skinScope && out.skinScope !== 'shell') {
@@ -236,9 +267,6 @@ function sanitizeOverrides(raw) {
     if (out.pcReadSinglePos && !READ_SINGLE_POSITIONS.has(out.pcReadSinglePos)) delete out.pcReadSinglePos;
     if (out.mobReadSinglePos && !READ_SINGLE_POSITIONS.has(out.mobReadSinglePos)) delete out.mobReadSinglePos;
     if (out.readBlankTapMode && !READ_BLANK_TAP_MODES.has(out.readBlankTapMode)) delete out.readBlankTapMode;
-    if (out.readChromeThemeSource && !READ_CHROME_THEMES.has(out.readChromeThemeSource)) {
-        delete out.readChromeThemeSource;
-    }
     if (out.pcReadIdleHideSec !== undefined) {
         const v = Math.round(Number(out.pcReadIdleHideSec));
         if (!READ_IDLE_HIDE_SECS.has(v)) delete out.pcReadIdleHideSec;
@@ -287,6 +315,9 @@ function extractOverrides(prefsObj) {
         } else if (k === 'readSetFolded') {
             const clean = sanitizeReadSetFolded(v);
             if (!sameStringArray(clean, DEFAULTS.readSetFolded)) overrides.readSetFolded = clean;
+        } else if (k === 'hiddenTags') {
+            const clean = sanitizeHiddenTags(v);
+            if (!sameStringArray(clean, DEFAULTS.hiddenTags)) overrides.hiddenTags = clean;
         } else if (v !== DEFAULTS[k]) {
             overrides[k] = v;
         }
@@ -300,6 +331,7 @@ function clonePrefsSnapshot(prefsObj) {
         skinOptions: cloneSkinOptionsMap(prefsObj.skinOptions),
         readSetOrder: sanitizeReadSetOrder(prefsObj.readSetOrder),
         readSetFolded: sanitizeReadSetFolded(prefsObj.readSetFolded),
+        hiddenTags: sanitizeHiddenTags(prefsObj.hiddenTags),
     };
 }
 
@@ -323,6 +355,9 @@ function read() {
         skinOptions: cloneSkinOptionsMap(overrides.skinOptions),
         readSetOrder: sanitizeReadSetOrder(overrides.readSetOrder),
         readSetFolded: sanitizeReadSetFolded(overrides.readSetFolded),
+        hiddenTags: Object.hasOwn(overrides, 'hiddenTags')
+            ? sanitizeHiddenTags(overrides.hiddenTags)
+            : [...DEFAULTS.hiddenTags],
     };
     return cache;
 }
@@ -352,6 +387,9 @@ export function hydratePrefsFromSyncStore() {
         skinOptions: cloneSkinOptionsMap(sanitized.skinOptions),
         readSetOrder: sanitizeReadSetOrder(sanitized.readSetOrder),
         readSetFolded: sanitizeReadSetFolded(sanitized.readSetFolded),
+        hiddenTags: Object.hasOwn(sanitized, 'hiddenTags')
+            ? sanitizeHiddenTags(sanitized.hiddenTags)
+            : [...DEFAULTS.hiddenTags],
     };
     const prev = read();
     let changed = false;
@@ -361,7 +399,7 @@ export function hydratePrefsFromSyncStore() {
                 changed = true;
                 break;
             }
-        } else if (k === 'readSetOrder' || k === 'readSetFolded') {
+        } else if (k === 'readSetOrder' || k === 'readSetFolded' || k === 'hiddenTags') {
             if (!sameStringArray(prev[k], next[k])) {
                 changed = true;
                 break;
@@ -390,6 +428,7 @@ export function getPref(key) {
     if (key === 'skinOptions') return cloneSkinOptionsMap(val);
     if (key === 'readSetOrder') return sanitizeReadSetOrder(val);
     if (key === 'readSetFolded') return sanitizeReadSetFolded(val);
+    if (key === 'hiddenTags') return sanitizeHiddenTags(val);
     return val;
 }
 
@@ -426,6 +465,13 @@ export function setPref(key, value) {
         persistPrefs(prefs);
         return;
     }
+    if (key === 'hiddenTags') {
+        const clean = sanitizeHiddenTags(value);
+        if (sameStringArray(prefs.hiddenTags, clean)) return;
+        prefs.hiddenTags = clean;
+        persistPrefs(prefs);
+        return;
+    }
     if (key === 'pcReadLayoutMode' || key === 'mobReadLayoutMode') {
         if (!READ_LAYOUT_MODES.has(value)) return;
     }
@@ -435,8 +481,8 @@ export function setPref(key, value) {
     if (key === 'readBlankTapMode') {
         if (!READ_BLANK_TAP_MODES.has(value)) return;
     }
-    if (key === 'readChromeThemeSource') {
-        if (!READ_CHROME_THEMES.has(value)) return;
+    if (key === 'fxLevel') {
+        if (!FX_LEVELS.has(value)) return;
     }
     if (key === 'pcReadIdleHideSec' || key === 'mobReadIdleHideSec') {
         const v = Math.round(Number(value));
@@ -507,6 +553,7 @@ export function resetPrefs() {
         skinOptions: {},
         readSetOrder: [...DEFAULT_READ_SET_ORDER],
         readSetFolded: [...DEFAULT_READ_SET_FOLDED],
+        hiddenTags: [...DEFAULTS.hiddenTags],
     };
     writeLocalBootCache({});
     if (isSyncStoreReady()) {

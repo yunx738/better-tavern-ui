@@ -432,6 +432,16 @@ export function closeDetailLazy() {
     if (detailMounted) detailMod?.close?.();
 }
 
+export function handleDetailBackLazy() {
+    if (!detailMounted || !detailMod) return false;
+    if (typeof detailMod.handleBack === 'function') return Boolean(detailMod.handleBack());
+    if (detailMod.isOpen?.()) {
+        detailMod.close?.();
+        return true;
+    }
+    return false;
+}
+
 export function isDetailOpenLazy() {
     return Boolean(detailMounted && detailMod?.isOpen?.());
 }
@@ -643,6 +653,41 @@ let readerToolsMod = null;
 let readerToolsPromise = null;
 let readerToolsMounted = false;
 
+let onboardingMod = null;
+let onboardingPromise = null;
+
+function loadOnboardingMod() {
+    if (onboardingMod) return Promise.resolve(onboardingMod);
+    if (!onboardingPromise) {
+        onboardingPromise = import('./onboarding.js')
+            .then(mod => {
+                onboardingMod = mod;
+                return mod;
+            })
+            .catch(err => {
+                onboardingPromise = null;
+                console.error('[BetterTavern UI] 加载首次引导模块失败:', err);
+                return null;
+            });
+    }
+    return onboardingPromise;
+}
+
+export async function openOnboardingLazy(opts = {}) {
+    const epoch = runtimeEpoch;
+    const [, mod] = await Promise.all([ensureStyleLoaded('style/workspace.css'), loadOnboardingMod()]);
+    if (!mod || epoch !== runtimeEpoch) return;
+    mod.openOnboardingModal(opts);
+}
+
+export function handleOnboardingBackLazy() {
+    return Boolean(onboardingMod?.handleOnboardingBack?.());
+}
+
+export function unmountOnboardingLazy() {
+    onboardingMod?.closeOnboardingModal?.();
+}
+
 function loadReaderToolsMod() {
     if (readerToolsMod) return Promise.resolve(readerToolsMod);
     if (!readerToolsPromise) {
@@ -740,5 +785,6 @@ export function endLazyRuntime() {
     unmountWorkspaceLazy();
     unmountWorldInfoLazy();
     unmountReaderToolsLazy();
+    unmountOnboardingLazy();
     unmountFastBlurLazy();
 }

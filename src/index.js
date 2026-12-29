@@ -32,6 +32,7 @@ import {
     toggleClassIfChanged,
 } from './themes/palette.js';
 import { isTauriTavern } from './shelf/util.js';
+import { isCharacterReplaceInProgress } from './shelf/char-update.js';
 import { getPrefs, setPref, onPrefsChange, hydratePrefsFromSyncStore } from './shelf/prefs.js';
 import { notifySyncStoreChanged } from './shelf/sync-store.js';
 import { startPlayTracker, stopPlayTracker, scheduleSnapshotActiveChat } from './shelf/stats.js';
@@ -80,10 +81,12 @@ import {
     openReaderDrawerLazy,
     handleReaderToolsBackLazy,
     notifyReaderMarksChangedLazy,
+    openOnboardingLazy,
+    handleOnboardingBackLazy,
     scheduleIdlePrefetch,
 } from './ui/lazy-loader.js';
 import { mountReaderMarks, unmountReaderMarks, hydrateMountedMarkedMessages } from './ui/reader-marks.js';
-import { applySkin, unmountSkin, getBootVeilBg, onSkinApplied } from './themes/engine.js';
+import { applySkin, refreshSkinTokens, unmountSkin, syncSkinFx, getBootVeilBg, onSkinApplied } from './themes/engine.js';
 import {
     migrateLegacyNativeThemeIfNeeded,
     refreshBuiltinNativeThemeIfOutdated,
@@ -100,7 +103,7 @@ import {
 } from './ui/updater.js';
 import { createBackNavController } from './ui/back-nav.js';
 
-const VERSION = '0.7.2';
+const VERSION = '0.9.2';
 const BUILD_ID = typeof __BTU_BUILD_TAG__ !== 'undefined' ? __BTU_BUILD_TAG__ : `${VERSION}+${Date.now().toString(36)}`;
 const IS_DEV_BUILD = typeof __BTU_DEV__ !== 'undefined' ? __BTU_DEV__ : false;
 const MODULE_URL = import.meta.url;
@@ -122,6 +125,7 @@ const state = {
     welcomeObserver: null,
     backNav: null,
     updateCheckTimer: 0,
+    onboardingTimer: 0,
     skinSettleTimer: 0,
     unsubSkinApplied: null,
     unsubFastBlurPrefs: null,
@@ -183,6 +187,7 @@ function installBackNavigation() {
         openShelf,
         handleChromeBack,
         handleReaderToolsBack: handleReaderToolsBackLazy,
+        handleOnboardingBack: handleOnboardingBackLazy,
         handleUpdaterModalBack,
         isImporterOpen: isImporterOpenLazy,
         closeImporter: closeImporterLazy,
@@ -201,7 +206,7 @@ function uninstallBackNavigation() {
 
 /** 兜底防滞留原生第 0 页：若聊天被外部关闭导致 .welcomePanel 露出，立即无缝切回本插件书架 */
 function redirectStrandedWelcomePage() {
-    if (!state.booted || isShelfOpen() || isEnteringRead()) return;
+    if (!state.booted || isShelfOpen() || isEnteringRead() || isCharacterReplaceInProgress()) return;
     if (document.body?.classList?.contains('st-luker-cardapp') || isLukerCardAppActive()) return;
     // 先检查轻量上下文状态，避免 addOneMessage / chat_truncation 高频增删 .mes 时反复触发 DOM 查询
     const ctx = getCtx();
@@ -470,15 +475,19 @@ async function bootstrap() {
         toggleClassIfChanged(document.body, 'st-shelf-open', true);
         syncLukerHostClasses();
         hydratePrefsFromSyncStore();
-        const applyFastBlurFromPrefs = prefs => {
+        const applyRuntimePrefs = prefs => {
             void syncFastBlurLazy({
                 enabled: Boolean(prefs?.experimentalFastBlur),
                 radius: prefs?.fastBlurStrength,
             });
+            const fxLvl = prefs?.fxLevel || 'dynamic';
+            if (document.body && document.body.dataset.fxLevel !== fxLvl) {
+                refreshSkinTokens(prefs?.skin);
+            }
         };
         state.unsubFastBlurPrefs?.();
-        state.unsubFastBlurPrefs = onPrefsChange(applyFastBlurFromPrefs);
-        applyFastBlurFromPrefs(getPrefs());
+        state.unsubFastBlurPrefs = onPrefsChange(applyRuntimePrefs);
+        applyRuntimePrefs(getPrefs());
         state.unsubSkinApplied?.();
         state.unsubSkinApplied = onSkinApplied(detail => {
             if (detail?.phase === 'ready') {
@@ -563,6 +572,7 @@ async function bootstrap() {
             onOpenNativeChars: () => void openWorkspaceLazy('rightNavHolder', { forceOpen: true }),
         });
 
+        syncSkinFx();
         removeBootVeil();
         scheduleSyncThemeChrome({ refreshPalette: true });
         installBackNavigation();
@@ -578,6 +588,16 @@ async function bootstrap() {
         // 错峰静默检测一次新版本（不阻塞首屏加载，不轮询，发现新版本仅提示，由用户点击确认才更新）
         clearTimeout(state.updateCheckTimer);
         state.updateCheckTimer = window.setTimeout(() => void checkForUpdate(), 2400);
+
+        clearTimeout(state.onboardingTimer);
+        if (!getPrefs().onboardingDone) {
+            state.onboardingTimer = window.setTimeout(() => {
+                state.onboardingTimer = 0;
+                if (state.booted && !getPrefs().onboardingDone) {
+                    void openOnboardingLazy();
+                }
+            }, 900);
+        }
 
         log('已挂载 ·', BUILD_ID, '· 角色数', ctx?.characters?.length ?? 0);
     } catch (error) {
@@ -616,7 +636,7 @@ async function bootstrap() {
         uninstallWelcomeGuard();
         clearLukerHostClasses();
         document.documentElement.classList.remove('st-modern-root');
-        document.body.classList.remove('st-modern', 'st-shelf-open', 'st-shelf-exiting', 'st-ws-open', 'st-modal-open', 'st-skin-popup');
+        document.body.classList.remove('st-modern', 'st-shelf-open', 'st-shelf-exiting', 'st-ws-open', 'st-modal-open', 'st-skin-popup', 'st-vgrid-scrolling');
         state.booted = false;
     }
 }
@@ -624,6 +644,8 @@ async function bootstrap() {
 function unmount() {
     clearTimeout(state.updateCheckTimer);
     state.updateCheckTimer = 0;
+    clearTimeout(state.onboardingTimer);
+    state.onboardingTimer = 0;
     clearTimeout(state.skinSettleTimer);
     state.skinSettleTimer = 0;
     stopPlayTracker();
@@ -637,7 +659,7 @@ function unmount() {
     unmountChrome();
     clearLukerHostClasses();
     document.documentElement.classList.remove('st-modern-root');
-    document.body.classList.remove('st-modern', 'st-shelf-open', 'st-shelf-exiting', 'st-ws-open', 'st-read-compact', 'st-modal-open', 'st-skin-popup', 'st-fast-blur');
+    document.body.classList.remove('st-modern', 'st-shelf-open', 'st-shelf-exiting', 'st-ws-open', 'st-read-compact', 'st-modal-open', 'st-skin-popup', 'st-fast-blur', 'st-vgrid-scrolling');
     state.unsubFastBlurPrefs?.();
     state.unsubFastBlurPrefs = null;
     state.unsubSkinApplied?.();

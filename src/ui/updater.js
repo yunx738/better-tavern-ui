@@ -11,7 +11,7 @@
 
 import { esc, getCtx } from '../shelf/util.js';
 
-const FALLBACK_VERSION = '0.7.2';
+const FALLBACK_VERSION = '0.9.2';
 const REPO_OWNER = 'yunx738';
 const REPO_NAME = 'better-tavern-ui';
 const DEFAULT_BRANCH = 'master';

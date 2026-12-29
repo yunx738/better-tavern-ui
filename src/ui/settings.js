@@ -18,7 +18,8 @@ import { clearLocalStats } from '../shelf/stats.js';
 import { getUpdateState, onUpdateStateChange, checkForUpdate, openUpdateModal } from './updater.js';
 import { getAllSkins, getSkinById, resolveSkinOptions } from '../themes/registry.js';
 import { applySkin, refreshSkinTokens } from '../themes/engine.js';
-import { syncFastBlurLazy, normalizeFastBlurRadius } from './lazy-loader.js';
+import { exportSkinAsNativeTheme } from '../themes/native-bridge.js';
+import { openOnboardingLazy, syncFastBlurLazy, normalizeFastBlurRadius } from './lazy-loader.js';
 import {
     solveMobileReaderLayout,
     solveDesktopReaderLayout,
@@ -38,6 +39,65 @@ import {
 
 const OWN_LOCAL_STORAGE_PREFIXES = ['better-tavern-ui:', 'st-modern-ui:'];
 const CONFIRM_MODAL_ID = 'st-settings-confirm-modal';
+const openSkinAdvGroups = new Set();
+const readerLayoutUiStateMap = new WeakMap();
+
+function getSettingsScrollContainer(node) {
+    if (!node || typeof node.closest !== 'function') return null;
+    return node.closest('.st-ws-stage') || node;
+}
+
+function preserveSettingsScroll(host, anchorEl, anchorSelector, fn) {
+    const scrollEl = getSettingsScrollContainer(host);
+    if (!scrollEl || !scrollEl.isConnected) {
+        fn();
+        return;
+    }
+    const prevScrollTop = scrollEl.scrollTop;
+    let anchorOffset = null;
+    if (anchorEl && anchorEl.isConnected && scrollEl.contains(anchorEl) && anchorEl.getClientRects().length > 0) {
+        anchorOffset = anchorEl.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
+    }
+
+    fn();
+
+    let restoredByAnchor = false;
+    if (anchorOffset !== null && anchorSelector) {
+        const nextAnchor = host.querySelector(anchorSelector);
+        if (nextAnchor && nextAnchor.isConnected && nextAnchor.getClientRects().length > 0) {
+            const nextOffset = nextAnchor.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
+            const targetTop = scrollEl.scrollTop + (nextOffset - anchorOffset);
+            const maxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+            scrollEl.scrollTop = Math.max(0, Math.min(targetTop, maxScroll));
+            restoredByAnchor = true;
+        }
+    }
+    if (!restoredByAnchor) {
+        const maxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+        scrollEl.scrollTop = Math.max(0, Math.min(prevScrollTop, maxScroll));
+    }
+}
+
+function setActiveSegButton(activeBtn, groupSelector) {
+    const seg = activeBtn?.closest('.st-seg');
+    const buttons = seg ? seg.querySelectorAll('button') : activeBtn?.ownerDocument?.querySelectorAll(groupSelector) || [];
+    for (const btn of buttons) {
+        btn.classList.toggle('is-active', btn === activeBtn);
+    }
+}
+
+function flattenSkinControls(controls, out = []) {
+    if (!Array.isArray(controls)) return out;
+    for (const ctrl of controls) {
+        if (!ctrl || typeof ctrl !== 'object') continue;
+        if (ctrl.type === 'group' && Array.isArray(ctrl.items)) {
+            flattenSkinControls(ctrl.items, out);
+        } else if (ctrl.key) {
+            out.push(ctrl);
+        }
+    }
+    return out;
+}
 
 export function isPluginLocalStorageKey(key) {
     const str = String(key ?? '');
@@ -216,10 +276,13 @@ function buildSkinCardsHtml(skins, activeId, skinOptionsMap) {
         .map(skin => {
             const opts = resolveSkinOptions(skin, skinOptionsMap?.[skin.id]);
             const pv = resolveSkinPreview(skin, opts);
-            const active = skin.id === activeId;
+            const locked = Boolean(skin.locked);
+            const active = !locked && skin.id === activeId;
             const styleKind = pv.style || 'flat';
+            const badgeText = !locked && typeof skin.badge === 'string' ? skin.badge.trim() : '';
+            const lockTitle = locked ? ` title="${esc(skin.lockedReason || '该主题尚未完成，敬请期待')}" aria-disabled="true"` : '';
             return `
-                <button type="button" class="st-skin-card${active ? ' is-active' : ''}" data-skin="${esc(skin.id)}" aria-pressed="${active ? 'true' : 'false'}">
+                <button type="button" class="st-skin-card${active ? ' is-active' : ''}${locked ? ' is-locked' : ''}" data-skin="${esc(skin.id)}" aria-pressed="${active ? 'true' : 'false'}"${lockTitle}>
                     <span class="st-skin-preview is-${esc(styleKind)}" style="--pv-bg:${esc(pv.bg || '#232630')};--pv-card:${esc(pv.card || '#ffffff')};--pv-accent:${esc(pv.accent || '#4e94ff')}" aria-hidden="true">
                         <span class="st-skin-pv-bar"></span>
                         <span class="st-skin-pv-body">
@@ -229,14 +292,92 @@ function buildSkinCardsHtml(skins, activeId, skinOptionsMap) {
                     </span>
                     <span class="st-skin-card-meta">
                         <span class="st-skin-card-name">${esc(skin.label)}</span>
-                        <i class="fa-solid fa-check st-skin-card-chk" aria-hidden="true"></i>
+                        ${badgeText ? `<span class="st-skin-card-badges"><span class="st-skin-pill">${esc(badgeText)}</span></span>` : ''}
+                        ${
+                            locked
+                                ? '<i class="fa-solid fa-lock st-skin-card-lock" aria-hidden="true"></i>'
+                                : '<i class="fa-solid fa-check st-skin-card-chk" aria-hidden="true"></i>'
+                        }
                     </span>
                 </button>`;
         })
         .join('');
 }
 
-function buildSkinControlHtml(ctrl, curOpts) {
+function buildSkinVariantFxControlsHtml(skin, curOpts) {
+    if (!skin) return '';
+    const chunks = [];
+    const hasManualVariant = skin.controls?.some(c => c.key === 'variant');
+    if (Array.isArray(skin.variants) && skin.variants.length > 1 && !hasManualVariant) {
+        const curVariant = curOpts.variant || skin.variants[0]?.id;
+        chunks.push(`
+            <div class="st-set-row st-skin-ctrl-stack">
+                <div class="st-set-row-info">
+                    <span class="st-set-row-t">款式配色</span>
+                    <span class="st-set-row-s">切换此主题家族的不同配色与细节风格</span>
+                </div>
+                <div class="st-skin-swatches">
+                    ${skin.variants
+                        .map(v => {
+                            const isAct = curVariant === v.id;
+                            const swBg = v.swatch || v.preview?.bg || '#78b4ff';
+                            const swRing = v.preview?.accent || swBg;
+                            return `
+                                <button type="button" class="st-skin-swatch${isAct ? ' is-active' : ''}"
+                                    data-skin-variant-opt="${esc(v.id)}"
+                                    aria-pressed="${isAct ? 'true' : 'false'}">
+                                    <span class="st-skin-swatch-dot" style="--sw-bg:${esc(swBg)};--sw-ring:${esc(swRing)}" aria-hidden="true"></span>
+                                    <span class="st-skin-swatch-name">${esc(v.label)}</span>
+                                </button>`;
+                        })
+                        .join('')}
+                </div>
+            </div>`);
+    }
+
+    const hasManualFx = skin.controls?.some(c => c.key === 'fx');
+    if (Array.isArray(skin.fxPresets) && skin.fxPresets.length > 0 && !hasManualFx) {
+        const curFx = curOpts.fx ?? skin.defaultFx ?? 'none';
+        chunks.push(`
+            <div class="st-set-row">
+                <div class="st-set-row-info">
+                    <span class="st-set-row-t">氛围特效</span>
+                    <span class="st-set-row-s">叠加于书架底层的轻量化氛围视觉特效</span>
+                </div>
+                <div class="st-seg">
+                    ${skin.fxPresets
+                        .map(
+                            fx =>
+                                `<button type="button" data-skin-fx-opt="${esc(fx.id)}"${curFx === fx.id ? ' class="is-active"' : ''}>${esc(fx.label)}</button>`,
+                        )
+                        .join('')}
+                </div>
+            </div>`);
+    }
+    return chunks.join('');
+}
+
+function buildSkinControlHtml(ctrl, curOpts, skinId = '') {
+    if (ctrl.type === 'group') {
+        const items = Array.isArray(ctrl.items) ? ctrl.items : [];
+        if (!items.length) return '';
+        const groupId = `${skinId}:${ctrl.key || ctrl.label || 'adv'}`;
+        const isOpen = openSkinAdvGroups.has(groupId);
+        return `
+            <details class="st-skin-adv-group" data-skin-group-id="${esc(groupId)}"${isOpen ? ' open' : ''}>
+                <summary class="st-skin-adv-sum">
+                    <span class="st-skin-adv-sum-text">
+                        <span class="st-set-row-t">${esc(ctrl.label || '更多微调')}</span>
+                        ${ctrl.desc ? `<span class="st-set-row-s">${esc(ctrl.desc)}</span>` : ''}
+                    </span>
+                    <i class="fa-solid fa-chevron-down st-skin-adv-caret" aria-hidden="true"></i>
+                </summary>
+                <div class="st-skin-adv-body st-set-group-list">
+                    ${items.map(sub => buildSkinControlHtml(sub, curOpts, skinId)).join('')}
+                </div>
+            </details>`;
+    }
+
     const val = curOpts[ctrl.key];
     if (ctrl.type === 'swatches') {
         const items = Array.isArray(ctrl.items) ? ctrl.items : [];
@@ -595,10 +736,17 @@ function buildTabOffsetSectionHtml(p) {
         </div>`;
 }
 
-function initReaderLayoutCard(card, isMobDevice) {
+function initReaderLayoutCard(card, isMobDevice, uiState = null) {
     if (!card) return;
-    let activeDev = isMobDevice ? 'mob' : 'pc'; // pc | mob
-    let simMode = 'expanded'; // expanded | collapsed (mobile preview)
+    let activeDev = uiState?.activeDev === 'pc' || uiState?.activeDev === 'mob' ? uiState.activeDev : isMobDevice ? 'mob' : 'pc'; // pc | mob
+    let simMode = uiState?.simMode === 'collapsed' || uiState?.simMode === 'expanded' ? uiState.simMode : 'expanded'; // expanded | collapsed (mobile preview)
+    const syncUiState = () => {
+        if (uiState) {
+            uiState.activeDev = activeDev;
+            uiState.simMode = simMode;
+        }
+    };
+    syncUiState();
 
     const liveDrawerCount = document.querySelectorAll('#top-settings-holder > .drawer').length;
     const setCount = Math.max(8, liveDrawerCount > 0 ? liveDrawerCount + 1 : 10);
@@ -614,7 +762,7 @@ function initReaderLayoutCard(card, isMobDevice) {
             <div class="st-phone-card-head-row">
                 <div class="st-set-card-title-row">
                     <i class="fa-solid fa-sliders" aria-hidden="true"></i>
-                    <h3 class="st-set-card-h">阅读页工具栏布局</h3>
+                    <h3 class="st-set-card-h">阅读与交互</h3>
                 </div>
                 <button type="button" class="st-btn st-btn-ghost st-phone-reset-btn">
                     <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> 恢复默认
@@ -823,16 +971,6 @@ function initReaderLayoutCard(card, isMobDevice) {
         </div>
 
         <div class="st-rl-order-section">
-            <div class="st-set-row st-rl-theme-src-row">
-                <div class="st-set-row-info">
-                    <span class="st-set-row-t">阅读栏配色来源</span>
-                    <span class="st-set-row-s">选择阅读页顶栏与按钮跟随插件主题，或跟随酒馆当前主题</span>
-                </div>
-                <div class="st-seg">
-                    <button type="button" data-rl-theme-src="plugin">插件主题</button>
-                    <button type="button" data-rl-theme-src="tavern">酒馆主题</button>
-                </div>
-            </div>
             <div class="st-rl-order-head">
                 <div class="st-rl-order-head-info">
                     <span class="st-set-row-t">设置项排序与折叠</span>
@@ -918,10 +1056,6 @@ function initReaderLayoutCard(card, isMobDevice) {
 
         const pcIsSingle = p.pcReadLayoutMode === 'single';
         const mobIsSingle = p.mobReadLayoutMode !== 'dual';
-        const curThemeSrc = p.readChromeThemeSource === 'tavern' ? 'tavern' : 'plugin';
-        for (const tBtn of card.querySelectorAll('[data-rl-theme-src]')) {
-            tBtn.classList.toggle('is-active', tBtn.dataset.rlThemeSrc === curThemeSrc);
-        }
         for (const mBtn of card.querySelectorAll('[data-rl-mode-dev]')) {
             const isPcBtn = mBtn.dataset.rlModeDev === 'pc';
             const cur = isPcBtn ? (pcIsSingle ? 'single' : 'dual') : mobIsSingle ? 'single' : 'dual';
@@ -1012,46 +1146,48 @@ function initReaderLayoutCard(card, isMobDevice) {
         }
     };
 
-    const syncControlsDom = () => {
-        const p = getPrefs();
-        if (selToolbarInput) selToolbarInput.checked = p.readSelectionToolbar !== false;
-        if (pcSingleWrap) pcSingleWrap.innerHTML = buildSingleModeControlsHtml('pc', p);
-        if (mobSingleWrap) mobSingleWrap.innerHTML = buildSingleModeControlsHtml('mob', p);
-        if (foldEnabledInput) foldEnabledInput.checked = p.readSetFoldEnabled !== false;
-        if (orderListEl) orderListEl.innerHTML = buildReadOrderListHtml(p);
+    const syncControlsDom = (anchorEl = null, anchorSelector = '') => {
+        preserveSettingsScroll(card, anchorEl, anchorSelector, () => {
+            const p = getPrefs();
+            if (selToolbarInput) selToolbarInput.checked = p.readSelectionToolbar !== false;
+            if (pcSingleWrap) pcSingleWrap.innerHTML = buildSingleModeControlsHtml('pc', p);
+            if (mobSingleWrap) mobSingleWrap.innerHTML = buildSingleModeControlsHtml('mob', p);
+            if (foldEnabledInput) foldEnabledInput.checked = p.readSetFoldEnabled !== false;
+            if (orderListEl) orderListEl.innerHTML = buildReadOrderListHtml(p);
 
-        if (pcNavBody) {
-            pcNavBody.innerHTML = buildPlaceSegHtml(
-                'pc',
-                'nav',
-                normalizeBarPlacement(p.pcReadNavDir, p.pcReadNavV, p.pcReadNavH, 'right'),
-            );
-        }
-        if (pcSetBody) {
-            pcSetBody.innerHTML = buildPlaceSegHtml(
-                'pc',
-                'set',
-                normalizeBarPlacement(p.pcReadSetDir, p.pcReadSetV, p.pcReadSetH, 'right'),
-            );
-        }
+            if (pcNavBody) {
+                pcNavBody.innerHTML = buildPlaceSegHtml(
+                    'pc',
+                    'nav',
+                    normalizeBarPlacement(p.pcReadNavDir, p.pcReadNavV, p.pcReadNavH, 'right'),
+                );
+            }
+            if (pcSetBody) {
+                pcSetBody.innerHTML = buildPlaceSegHtml(
+                    'pc',
+                    'set',
+                    normalizeBarPlacement(p.pcReadSetDir, p.pcReadSetV, p.pcReadSetH, 'right'),
+                );
+            }
 
-        if (dblTapInput) dblTapInput.checked = Boolean(p.mobReadDoubleTap);
-        if (earBody) earBody.innerHTML = buildTabOffsetSectionHtml(p);
-        if (mobNavBody) {
-            mobNavBody.innerHTML = buildPlaceSegHtml(
-                'mob',
-                'nav',
-                normalizeBarPlacement(p.mobReadNavDir, p.mobReadNavV, p.mobReadNavH, 'right'),
-            );
-        }
-        if (mobSetBody) {
-            mobSetBody.innerHTML = buildPlaceSegHtml(
-                'mob',
-                'set',
-                normalizeBarPlacement(p.mobReadSetDir, p.mobReadSetV, p.mobReadSetH, 'right'),
-            );
-        }
-        updateSimulatorsOnly();
+            if (dblTapInput) dblTapInput.checked = Boolean(p.mobReadDoubleTap);
+            if (earBody) earBody.innerHTML = buildTabOffsetSectionHtml(p);
+            if (mobNavBody) {
+                mobNavBody.innerHTML = buildPlaceSegHtml(
+                    'mob',
+                    'nav',
+                    normalizeBarPlacement(p.mobReadNavDir, p.mobReadNavV, p.mobReadNavH, 'right'),
+                );
+            }
+            if (mobSetBody) {
+                mobSetBody.innerHTML = buildPlaceSegHtml(
+                    'mob',
+                    'set',
+                    normalizeBarPlacement(p.mobReadSetDir, p.mobReadSetV, p.mobReadSetH, 'right'),
+                );
+            }
+            updateSimulatorsOnly();
+        });
     };
 
     syncControlsDom();
@@ -1067,7 +1203,7 @@ function initReaderLayoutCard(card, isMobDevice) {
 
     foldEnabledInput?.addEventListener('change', () => {
         setPref('readSetFoldEnabled', foldEnabledInput.checked);
-        syncControlsDom();
+        syncControlsDom(foldEnabledInput, '.st-set-rl-fold-enabled');
     });
 
     card.addEventListener('change', event => {
@@ -1157,7 +1293,7 @@ function initReaderLayoutCard(card, isMobDevice) {
             const dev = modeBtn.dataset.rlModeDev === 'pc' ? 'pc' : 'mob';
             const mode = modeBtn.dataset.rlMode === 'single' ? 'single' : 'dual';
             setPref(dev === 'pc' ? 'pcReadLayoutMode' : 'mobReadLayoutMode', mode);
-            syncControlsDom();
+            syncControlsDom(modeBtn, `[data-rl-mode-dev="${dev}"][data-rl-mode="${mode}"]`);
             return;
         }
 
@@ -1166,29 +1302,24 @@ function initReaderLayoutCard(card, isMobDevice) {
             const dev = singlePosBtn.dataset.rlSingleDev === 'pc' ? 'pc' : 'mob';
             const pos = singlePosBtn.dataset.rlSinglePos;
             setPref(dev === 'pc' ? 'pcReadSinglePos' : 'mobReadSinglePos', pos);
-            syncControlsDom();
+            syncControlsDom(singlePosBtn, `[data-rl-single-dev="${dev}"][data-rl-single-pos="${pos}"]`);
             return;
         }
 
         const blankTapBtn = target.closest('[data-rl-blank-tap]');
         if (blankTapBtn) {
-            setPref('readBlankTapMode', blankTapBtn.dataset.rlBlankTap);
-            syncControlsDom();
+            const tapVal = blankTapBtn.dataset.rlBlankTap;
+            setPref('readBlankTapMode', tapVal);
+            syncControlsDom(blankTapBtn, `.st-rl-pane-${activeDev} [data-rl-blank-tap="${tapVal}"]`);
             return;
         }
 
         const idleBtn = target.closest('[data-rl-idle-sec]');
         if (idleBtn) {
             const dev = idleBtn.dataset.rlIdleDev === 'pc' ? 'pc' : 'mob';
-            setPref(dev === 'pc' ? 'pcReadIdleHideSec' : 'mobReadIdleHideSec', Number(idleBtn.dataset.rlIdleSec));
-            syncControlsDom();
-            return;
-        }
-
-        const themeSrcBtn = target.closest('[data-rl-theme-src]');
-        if (themeSrcBtn) {
-            setPref('readChromeThemeSource', themeSrcBtn.dataset.rlThemeSrc);
-            syncControlsDom();
+            const sec = Number(idleBtn.dataset.rlIdleSec);
+            setPref(dev === 'pc' ? 'pcReadIdleHideSec' : 'mobReadIdleHideSec', sec);
+            syncControlsDom(idleBtn, `[data-rl-idle-dev="${dev}"][data-rl-idle-sec="${sec}"]`);
             return;
         }
 
@@ -1196,7 +1327,7 @@ function initReaderLayoutCard(card, isMobDevice) {
             setPref('readSetOrder', [...DEFAULT_READ_SET_ORDER]);
             setPref('readSetFolded', [...DEFAULT_READ_SET_FOLDED]);
             setPref('readSetFoldEnabled', DEFAULTS.readSetFoldEnabled);
-            syncControlsDom();
+            syncControlsDom(target.closest('.st-rl-order-reset'), '.st-rl-order-reset');
             return;
         }
 
@@ -1211,7 +1342,7 @@ function initReaderLayoutCard(card, isMobDevice) {
                 const [moved] = list.splice(idx, 1);
                 list.splice(targetIdx, 0, moved);
                 setPref('readSetOrder', list);
-                syncControlsDom();
+                syncControlsDom(moveBtn, `.st-rl-order-item[data-order-id="${id}"]`);
             }
             return;
         }
@@ -1223,32 +1354,36 @@ function initReaderLayoutCard(card, isMobDevice) {
             if (folded.has(id)) folded.delete(id);
             else folded.add(id);
             setPref('readSetFolded', [...folded]);
-            syncControlsDom();
+            syncControlsDom(foldBtn, `[data-order-fold="${id}"]`);
             return;
         }
 
         const devTab = target.closest('[data-rl-tab]');
         if (devTab) {
             activeDev = devTab.dataset.rlTab === 'mob' ? 'mob' : 'pc';
-            updateSimulatorsOnly();
+            syncUiState();
+            preserveSettingsScroll(card, devTab, `[data-rl-tab="${activeDev}"]`, () => updateSimulatorsOnly());
             return;
         }
 
         const simBtn = target.closest('[data-sim-mode]');
         if (simBtn) {
             simMode = simBtn.dataset.simMode === 'collapsed' ? 'collapsed' : 'expanded';
-            updateSimulatorsOnly();
+            syncUiState();
+            preserveSettingsScroll(card, simBtn, `[data-sim-mode="${simMode}"]`, () => updateSimulatorsOnly());
             return;
         }
 
         if (target.closest('.st-phone-ear')) {
             simMode = 'expanded';
+            syncUiState();
             updateSimulatorsOnly();
             return;
         }
 
         if (target.closest('.st-phone-nav-chip.is-collapse')) {
             simMode = 'collapsed';
+            syncUiState();
             updateSimulatorsOnly();
             return;
         }
@@ -1258,15 +1393,17 @@ function initReaderLayoutCard(card, isMobDevice) {
             for (const key of keys) {
                 setPref(key, DEFAULTS[key]);
             }
-            syncControlsDom();
+            syncControlsDom(target.closest('.st-phone-reset-btn'), '.st-phone-reset-btn');
             return;
         }
 
         const sideBtn = target.closest('[data-mob-tab-side]');
         if (sideBtn) {
-            setPref('mobReadTabSide', sideBtn.dataset.mobTabSide);
+            const sideVal = sideBtn.dataset.mobTabSide;
+            setPref('mobReadTabSide', sideVal);
             simMode = 'collapsed';
-            syncControlsDom();
+            syncUiState();
+            syncControlsDom(sideBtn, `[data-mob-tab-side="${sideVal}"]`);
             return;
         }
 
@@ -1275,7 +1412,8 @@ function initReaderLayoutCard(card, isMobDevice) {
             const val = Number(presetBtn.dataset.mobTabPreset);
             setPref('mobReadTabOffset', val);
             simMode = 'collapsed';
-            syncControlsDom();
+            syncUiState();
+            syncControlsDom(presetBtn, `[data-mob-tab-preset="${val}"]`);
             return;
         }
 
@@ -1303,8 +1441,12 @@ function initReaderLayoutCard(card, isMobDevice) {
             } else if (barBtn.dataset.rlH) {
                 setPref(kH, barBtn.dataset.rlH);
             }
-            if (dev === 'mob') simMode = 'expanded';
-            syncControlsDom();
+            if (dev === 'mob') {
+                simMode = 'expanded';
+                syncUiState();
+            }
+            const secSel = `.st-phone-sec[data-sec="${dev === 'pc' ? (isNav ? 'pc-nav' : 'pc-set') : isNav ? 'mob-nav' : 'mob-set'}"]`;
+            syncControlsDom(barBtn.closest('.st-phone-sec') || barBtn, secSel);
         }
     });
 
@@ -1342,26 +1484,35 @@ function initReaderLayoutCard(card, isMobDevice) {
     });
 }
 
-export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLocalCache } = {}) {
+export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLocalCache, onOpenModule } = {}) {
     if (!host) return;
     const p = getPrefs();
     const isMob = window.innerWidth <= 768;
     const allSkins = getAllSkins();
     const activeSkin = getSkinById(p.skin);
     const activeSkinOpts = resolveSkinOptions(activeSkin, p.skinOptions?.[activeSkin.id]);
+    const hasVariantControls =
+        (Array.isArray(activeSkin.variants) &&
+            activeSkin.variants.length > 1 &&
+            !activeSkin.controls?.some(c => c.key === 'variant')) ||
+        (Array.isArray(activeSkin.fxPresets) &&
+            activeSkin.fxPresets.length > 0 &&
+            !activeSkin.controls?.some(c => c.key === 'fx'));
     const hasSkinControls = Array.isArray(activeSkin.controls) && activeSkin.controls.length > 0;
-    const skinModified = hasSkinControls && hasSkinOptionOverrides(activeSkin, p.skinOptions?.[activeSkin.id]);
+    const hasSkinOptsBox = hasSkinControls || hasVariantControls || Boolean(activeSkin?.capabilities?.reader);
+    const skinModified =
+        (hasSkinControls || hasVariantControls) && hasSkinOptionOverrides(activeSkin, p.skinOptions?.[activeSkin.id]);
     const isDual = Boolean(activeSkin?.capabilities?.reader);
     const scope = p.skinScope === 'shell' ? 'shell' : 'all';
-    const wsLayoutMode = p.wsLayoutMode === 'paged' ? 'paged' : 'scroll';
-    const mobHubLayout = p.mobHubLayout === 'list' ? 'list' : 'grid';
+    const fxLevel = p.fxLevel === 'static' || p.fxLevel === 'off' ? p.fxLevel : 'dynamic';
     const shelfMobToolbarMode =
         p.shelfMobToolbarMode === 'button' || p.shelfMobToolbarMode === 'fixed' ? p.shelfMobToolbarMode : 'scroll';
     const skinDesc = activeSkin?.description || '跟随酒馆当前主题与自定义样式';
     const skinTitle = activeSkin?.label || '当前主题';
     const skinOptsTitle = activeSkin?.optionsTitle || `${skinTitle}选项`;
 
-    host.innerHTML = `
+    const tempRoot = document.createElement('div');
+    tempRoot.innerHTML = `
         <div class="st-set-page">
             <section class="st-set-card">
                 <header class="st-set-card-head">
@@ -1369,8 +1520,9 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         <i class="fa-solid fa-palette" aria-hidden="true"></i>
                         <h3 class="st-set-card-h">外观与主题</h3>
                     </div>
-                    <p class="st-set-card-desc">选择书架与界面外观，部分主题支持自定义配色或同步至聊天页</p>
+                    <p class="st-set-card-desc">选择书架、工作台与阅读页外观，所有风格共用同一套清晰的层级与开关</p>
                 </header>
+                <div class="st-set-subhead">主题画廊与自定义</div>
                 <div class="st-set-group-list">
                     <div class="st-set-row st-skin-ctrl-stack">
                         <div class="st-set-row-info">
@@ -1386,7 +1538,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                             ? `<div class="st-set-row">
                         <div class="st-set-row-info">
                             <span class="st-set-row-t">${esc(skinTitle)}生效范围</span>
-                            <span class="st-set-row-s">选择仅应用于书架与设置页，或同时应用于聊天页</span>
+                            <span class="st-set-row-s">开启「全部界面」时仅占用单个托管主题「BetterTavern UI」同步阅读页，不堆积重复主题</span>
                         </div>
                         <div class="st-seg">
                             <button type="button" data-skin-scope="shell"${scope === 'shell' ? ' class="is-active"' : ''}>仅书架</button>
@@ -1396,86 +1548,58 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                             : ''
                     }
                     ${
-                        hasSkinControls
+                        hasSkinOptsBox
                             ? `<div class="st-skin-opts-box">
                         <div class="st-skin-opts-head">
                             <span class="st-skin-opts-title">${esc(skinOptsTitle)}</span>
-                            ${
-                                skinModified
-                                    ? `<button type="button" class="st-btn st-btn-ghost st-skin-opts-reset">
-                                           <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> 恢复默认
-                                       </button>`
-                                    : ''
-                            }
+                            <div class="st-skin-opts-acts">
+                                ${
+                                    isDual
+                                        ? `<button type="button" class="st-btn st-btn-ghost st-skin-opts-reset st-skin-export-native" title="将当前配色与样式保存为酒馆独立主题">
+                                               <i class="fa-solid fa-file-export" aria-hidden="true"></i> 导出为酒馆主题
+                                           </button>`
+                                        : ''
+                                }
+                                ${
+                                    skinModified
+                                        ? `<button type="button" class="st-btn st-btn-ghost st-skin-opts-reset">
+                                               <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> 恢复默认
+                                           </button>`
+                                        : ''
+                                }
+                            </div>
                         </div>
                         <div class="st-set-group-list">
-                            ${activeSkin.controls.map(ctrl => buildSkinControlHtml(ctrl, activeSkinOpts)).join('')}
+                            ${buildSkinVariantFxControlsHtml(activeSkin, activeSkinOpts)}
+                            ${activeSkin.controls.map(ctrl => buildSkinControlHtml(ctrl, activeSkinOpts, activeSkin.id)).join('')}
                         </div>
                     </div>`
                             : ''
                     }
-                    <label class="st-set-row st-set-check-row">
+                    ${
+                        activeSkin.id === 'theme'
+                            ? `<label class="st-set-row st-set-check-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">同步当前主题的边栏样式与图标</span>
-                            <span class="st-set-row-s">保留当前酒馆主题的边栏外观与自定义图标</span>
+                            <span class="st-set-row-t">同步当前酒馆主题的边栏样式与图标</span>
+                            <span class="st-set-row-s">仅在「跟随酒馆主题」下生效；关闭则恢复统一的简洁暗色边栏</span>
                         </div>
                         <input type="checkbox" class="st-set-sync-theme-chrome"${p.syncThemeChrome !== false ? ' checked' : ''}>
-                    </label>
+                    </label>`
+                            : ''
+                    }
                 </div>
-            </section>
 
-            <section class="st-set-card">
-                <header class="st-set-card-head">
-                    <div class="st-set-card-title-row">
-                        <i class="fa-solid fa-table-columns" aria-hidden="true"></i>
-                        <h3 class="st-set-card-h">设置页与导航</h3>
-                    </div>
-                    <p class="st-set-card-desc">调整设置页浏览方式与手机端底栏菜单样式</p>
-                </header>
+                <div class="st-set-subhead">氛围动效</div>
                 <div class="st-set-group-list">
                     <div class="st-set-row">
                         <div class="st-set-row-info">
-                            <span class="st-set-row-t">设置页浏览方式</span>
-                            <span class="st-set-row-s">选择整页滚动浏览，或每次仅显示一个分组</span>
+                            <span class="st-set-row-t">书架氛围特效</span>
+                            <span class="st-set-row-s">雨窗、飘雪等书架背景特效；快速滑动或离开书架时自动休眠以保持流畅</span>
                         </div>
                         <div class="st-seg">
-                            <button type="button" data-ws-layout="scroll"${wsLayoutMode === 'scroll' ? ' class="is-active"' : ''}>平铺滚动</button>
-                            <button type="button" data-ws-layout="paged"${wsLayoutMode === 'paged' ? ' class="is-active"' : ''}>分页浏览</button>
-                        </div>
-                    </div>
-
-                    <label class="st-set-row st-set-check-row">
-                        <div class="st-set-row-info">
-                            <span class="st-set-row-t">显示设置收藏栏</span>
-                            <span class="st-set-row-s">在导航栏与设置页顶部显示「收藏」入口，集中访问常用设置与快捷工具</span>
-                        </div>
-                        <input type="checkbox" class="st-set-ws-favorites"${p.showWorkspaceFavorites !== false ? ' checked' : ''}>
-                    </label>
-
-                    <label class="st-set-row st-set-check-row">
-                        <div class="st-set-row-info">
-                            <span class="st-set-row-t">手机端打开收藏页默认展开目录</span>
-                            <span class="st-set-row-s">在手机端进入设置收藏页时自动展开左侧目录栏</span>
-                        </div>
-                        <input type="checkbox" class="st-set-mob-fav-auto-sub"${p.mobWsFavAutoOpenSub !== false ? ' checked' : ''}>
-                    </label>
-
-                    <label class="st-set-row st-set-check-row">
-                        <div class="st-set-row-info">
-                            <span class="st-set-row-t">手机端打开设置页默认展开目录</span>
-                            <span class="st-set-row-s">在手机端进入其他设置页时自动展开左侧大纲目录栏</span>
-                        </div>
-                        <input type="checkbox" class="st-set-mob-ws-auto-sub"${p.mobWsSettingsAutoOpenSub ? ' checked' : ''}>
-                    </label>
-
-                    <div class="st-set-row">
-                        <div class="st-set-row-info">
-                            <span class="st-set-row-t">手机端「酒馆」菜单样式</span>
-                            <span class="st-set-row-s">选择底栏「酒馆」按钮展开后的排布方式</span>
-                        </div>
-                        <div class="st-seg">
-                            <button type="button" data-mob-hub="grid"${mobHubLayout === 'grid' ? ' class="is-active"' : ''}>网格图标</button>
-                            <button type="button" data-mob-hub="list"${mobHubLayout === 'list' ? ' class="is-active"' : ''}>纵向列表</button>
+                            <button type="button" data-fx-level="dynamic"${fxLevel === 'dynamic' ? ' class="is-active"' : ''}>动态特效</button>
+                            <button type="button" data-fx-level="static"${fxLevel === 'static' ? ' class="is-active"' : ''}>静态氛围</button>
+                            <button type="button" data-fx-level="off"${fxLevel === 'off' ? ' class="is-active"' : ''}>关闭</button>
                         </div>
                     </div>
                 </div>
@@ -1485,11 +1609,11 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                 <header class="st-set-card-head">
                     <div class="st-set-card-title-row">
                         <i class="fa-solid fa-book-open" aria-hidden="true"></i>
-                        <h3 class="st-set-card-h">角色卡书架</h3>
+                        <h3 class="st-set-card-h">书架与世界书</h3>
                     </div>
-                    <p class="st-set-card-desc">自定义书架默认视图、卡片大小与显示内容</p>
+                    <p class="st-set-card-desc">自定义角色卡书架视图、卡片尺寸、点击行为以及世界书默认排布</p>
                 </header>
-                <div class="st-set-subhead">视图与卡片大小</div>
+                <div class="st-set-subhead">角色卡书架</div>
                 <div class="st-set-group-list">
                     <div class="st-set-row">
                         <div class="st-set-row-info">
@@ -1573,16 +1697,8 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                         <input type="checkbox" class="st-set-time"${p.showTime ? ' checked' : ''}>
                     </label>
                 </div>
-            </section>
 
-            <section class="st-set-card">
-                <header class="st-set-card-head">
-                    <div class="st-set-card-title-row">
-                        <i class="fa-solid fa-book-atlas" aria-hidden="true"></i>
-                        <h3 class="st-set-card-h">世界书</h3>
-                    </div>
-                    <p class="st-set-card-desc">设置世界书书库与编辑器的默认显示方式</p>
-                </header>
+                <div class="st-set-subhead">世界书</div>
                 <div class="st-set-group-list">
                     <div class="st-set-row">
                         <div class="st-set-row-info">
@@ -1684,12 +1800,40 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
             <section class="st-set-card st-set-upd-card"></section>
         </div>`;
 
-    const layoutCard = host.querySelector('.st-set-reader-layout-card');
-    initReaderLayoutCard(layoutCard, isMob);
+    let rlUiState = readerLayoutUiStateMap.get(host);
+    if (!rlUiState) {
+        rlUiState = { activeDev: isMob ? 'mob' : 'pc', simMode: 'expanded' };
+        readerLayoutUiStateMap.set(host, rlUiState);
+    }
 
-    const updCard = host.querySelector('.st-set-upd-card');
-    const renderUpdateCard = snap => {
-        if (!updCard || !updCard.isConnected) return;
+    const layoutCard = tempRoot.querySelector('.st-set-reader-layout-card');
+    initReaderLayoutCard(layoutCard, isMob, rlUiState);
+
+    const updCard = tempRoot.querySelector('.st-set-upd-card');
+    const bindUpdateCardPrefs = cardEl => {
+        if (!cardEl) return;
+        for (const btn of cardEl.querySelectorAll('[data-ws-layout]')) {
+            btn.addEventListener('click', () => {
+                setPref('wsLayoutMode', btn.dataset.wsLayout);
+                setActiveSegButton(btn, '[data-ws-layout]');
+            });
+        }
+        for (const btn of cardEl.querySelectorAll('[data-mob-hub]')) {
+            btn.addEventListener('click', () => {
+                setPref('mobHubLayout', btn.dataset.mobHub);
+                setActiveSegButton(btn, '[data-mob-hub]');
+            });
+        }
+        cardEl.querySelector('.st-set-ws-favorites')?.addEventListener('change', e => setPref('showWorkspaceFavorites', e.target.checked));
+        cardEl.querySelector('.st-set-mob-fav-auto-sub')?.addEventListener('change', e => setPref('mobWsFavAutoOpenSub', e.target.checked));
+        cardEl.querySelector('.st-set-mob-ws-auto-sub')?.addEventListener('change', e => setPref('mobWsSettingsAutoOpenSub', e.target.checked));
+    };
+    const renderUpdateCard = (snap, { initial = false } = {}) => {
+        if (!updCard || (!initial && !updCard.isConnected)) return;
+        const doRender = () => {
+        const curPrefs = getPrefs();
+        const curWsLayoutMode = curPrefs.wsLayoutMode === 'paged' ? 'paged' : 'scroll';
+        const curMobHubLayout = curPrefs.mobHubLayout === 'list' ? 'list' : 'grid';
         const upd = snap || getUpdateState();
         const curVerLabel = `v${String(upd.localVersion || '0.5.1').replace(/^v/i, '')}`;
         const updStatusText =
@@ -1711,12 +1855,71 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
         updCard.innerHTML = `
             <header class="st-set-card-head">
                 <div class="st-set-card-title-row">
-                    <i class="fa-solid fa-cloud-arrow-down" aria-hidden="true"></i>
-                    <h3 class="st-set-card-h">版本与同步</h3>
+                    <i class="fa-solid fa-sliders" aria-hidden="true"></i>
+                    <h3 class="st-set-card-h">通用与维护</h3>
                 </div>
-                <p class="st-set-card-desc">界面设置与世界书分组会随酒馆配置自动跨设备同步</p>
+                <p class="st-set-card-desc">调整设置工作台浏览方式、手机端菜单、首次引导与同步维护</p>
             </header>
+            <div class="st-set-subhead">导航与工作台</div>
             <div class="st-set-group-list">
+                <div class="st-set-row">
+                    <div class="st-set-row-info">
+                        <span class="st-set-row-t">设置页浏览方式</span>
+                        <span class="st-set-row-s">选择整页滚动浏览，或每次仅显示一个分组</span>
+                    </div>
+                    <div class="st-seg">
+                        <button type="button" data-ws-layout="scroll"${curWsLayoutMode === 'scroll' ? ' class="is-active"' : ''}>平铺滚动</button>
+                        <button type="button" data-ws-layout="paged"${curWsLayoutMode === 'paged' ? ' class="is-active"' : ''}>分页浏览</button>
+                    </div>
+                </div>
+
+                <label class="st-set-row st-set-check-row">
+                    <div class="st-set-row-info">
+                        <span class="st-set-row-t">显示设置收藏栏</span>
+                        <span class="st-set-row-s">在导航栏与设置页顶部显示「收藏」入口，集中访问常用设置与快捷工具</span>
+                    </div>
+                    <input type="checkbox" class="st-set-ws-favorites"${curPrefs.showWorkspaceFavorites !== false ? ' checked' : ''}>
+                </label>
+
+                <label class="st-set-row st-set-check-row">
+                    <div class="st-set-row-info">
+                        <span class="st-set-row-t">手机端打开收藏页默认展开目录</span>
+                        <span class="st-set-row-s">在手机端进入设置收藏页时自动展开左侧目录栏</span>
+                    </div>
+                    <input type="checkbox" class="st-set-mob-fav-auto-sub"${curPrefs.mobWsFavAutoOpenSub !== false ? ' checked' : ''}>
+                </label>
+
+                <label class="st-set-row st-set-check-row">
+                    <div class="st-set-row-info">
+                        <span class="st-set-row-t">手机端打开设置页默认展开目录</span>
+                        <span class="st-set-row-s">在手机端进入其他设置页时自动展开左侧大纲目录栏</span>
+                    </div>
+                    <input type="checkbox" class="st-set-mob-ws-auto-sub"${curPrefs.mobWsSettingsAutoOpenSub ? ' checked' : ''}>
+                </label>
+
+                <div class="st-set-row">
+                    <div class="st-set-row-info">
+                        <span class="st-set-row-t">手机端「酒馆」菜单样式</span>
+                        <span class="st-set-row-s">选择底栏「酒馆」按钮展开后的排布方式</span>
+                    </div>
+                    <div class="st-seg">
+                        <button type="button" data-mob-hub="grid"${curMobHubLayout === 'grid' ? ' class="is-active"' : ''}>网格图标</button>
+                        <button type="button" data-mob-hub="list"${curMobHubLayout === 'list' ? ' class="is-active"' : ''}>纵向列表</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="st-set-subhead">引导、版本与缓存</div>
+            <div class="st-set-group-list">
+                <div class="st-set-row">
+                    <div class="st-set-row-info">
+                        <span class="st-set-row-t">使用向导</span>
+                        <span class="st-set-row-s">重新打开 3 步快速外观与偏好设置向导</span>
+                    </div>
+                    <button type="button" class="st-btn st-btn-ghost st-set-rerun-guide">
+                        <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> 重新运行引导
+                    </button>
+                </div>
                 <div class="st-set-row">
                     <div class="st-set-row-info">
                         <span class="st-set-row-t">
@@ -1757,6 +1960,10 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                     <button type="button" class="st-btn st-btn-ghost st-set-reset">恢复默认</button>
                 </div>
             </div>`;
+        bindUpdateCardPrefs(updCard);
+        updCard.querySelector('.st-set-rerun-guide')?.addEventListener('click', () => {
+            void openOnboardingLazy({ step: 0, onDone: () => rerender() });
+        });
         updCard.querySelector('.st-set-check-upd')?.addEventListener('click', () => {
             void checkForUpdate({ force: true }).then(res => {
                 if (res?.throttled) {
@@ -1810,13 +2017,22 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                 },
             });
         });
+        };
+        if (initial) {
+            doRender();
+        } else {
+            preserveSettingsScroll(host, null, '', doRender);
+        }
     };
 
-    renderUpdateCard(getUpdateState());
+    renderUpdateCard(getUpdateState(), { initial: true });
+    host.replaceChildren(...tempRoot.childNodes);
 
-    const rerender = () => {
-        renderSettingsPage(host, { onSkinChange, onRerender, onClearLocalCache });
-        onRerender?.();
+    const rerender = (anchorEl = null, anchorSelector = '') => {
+        preserveSettingsScroll(host, anchorEl, anchorSelector, () => {
+            renderSettingsPage(host, { onSkinChange, onRerender, onClearLocalCache, onOpenModule });
+            onRerender?.({ preserveScroll: true });
+        });
     };
     if (typeof host._btuUnsubUpdater === 'function') {
         host._btuUnsubUpdater();
@@ -1830,31 +2046,91 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
         }
         renderUpdateCard(snap);
     });
-    const commitSkin = ({ prevNativeTheme = '' } = {}) => {
+    const commitSkin = ({ prevNativeTheme = '', anchorEl = null, anchorSelector = '' } = {}) => {
         applySkin({
             syncNative: true,
             prevNativeTheme,
             onThemeReady: () => onSkinChange?.(),
         });
         onSkinChange?.();
-        rerender();
+        rerender(anchorEl, anchorSelector);
     };
+
+    for (const btn of host.querySelectorAll('[data-fx-level]')) {
+        btn.addEventListener('click', () => {
+            setPref('fxLevel', btn.dataset.fxLevel);
+            refreshSkinTokens(activeSkin.id);
+            onSkinChange?.();
+            setActiveSegButton(btn, '[data-fx-level]');
+        });
+    }
+
+    for (const btn of host.querySelectorAll('[data-skin-variant-opt]')) {
+        btn.addEventListener('click', () => {
+            const val = btn.dataset.skinVariantOpt;
+            const sel = `[data-skin-variant-opt="${val}"]`;
+            patchSkinOptions(activeSkin.id, { variant: val });
+            if (activeSkin.capabilities?.reader && p.skinScope !== 'shell') {
+                commitSkin({ anchorEl: btn, anchorSelector: sel });
+            } else {
+                refreshSkinTokens(activeSkin.id);
+                onSkinChange?.();
+                rerender(btn, sel);
+            }
+        });
+    }
+
+    for (const btn of host.querySelectorAll('[data-skin-fx-opt]')) {
+        btn.addEventListener('click', () => {
+            const val = btn.dataset.skinFxOpt;
+            patchSkinOptions(activeSkin.id, { fx: val });
+            refreshSkinTokens(activeSkin.id);
+            onSkinChange?.();
+            rerender(btn, `[data-skin-fx-opt="${val}"]`);
+        });
+    }
+
+    host.querySelector('.st-skin-export-native')?.addEventListener('click', async () => {
+        const exportRes = await exportSkinAsNativeTheme({ skinId: activeSkin.id });
+        if (exportRes?.ok) {
+            globalThis.toastr?.success?.(`已保存独立酒馆主题「${exportRes.name}」`);
+        } else {
+            globalThis.toastr?.warning?.(exportRes?.reason || '导出酒馆主题失败');
+        }
+    });
 
     for (const btn of host.querySelectorAll('[data-skin]')) {
         btn.addEventListener('click', () => {
-            setPref('skin', btn.dataset.skin);
-            commitSkin();
+            const skinId = btn.dataset.skin;
+            const targetSkin = getSkinById(skinId, { includeLocked: true });
+            if (targetSkin?.locked) {
+                globalThis.toastr?.info?.(targetSkin.lockedReason || '该主题尚未完成，敬请期待');
+                return;
+            }
+            setPref('skin', skinId);
+            commitSkin({ anchorEl: btn, anchorSelector: `[data-skin="${skinId}"]` });
         });
     }
     for (const btn of host.querySelectorAll('[data-skin-scope]')) {
         btn.addEventListener('click', () => {
-            setPref('skinScope', btn.dataset.skinScope);
-            commitSkin();
+            const nextScope = btn.dataset.skinScope;
+            setPref('skinScope', nextScope);
+            commitSkin({ anchorEl: btn, anchorSelector: `[data-skin-scope="${nextScope}"]` });
         });
     }
 
     if (hasSkinControls) {
-        const ctrlByKey = new Map(activeSkin.controls.map(c => [c.key, c]));
+        const flatControls = flattenSkinControls(activeSkin.controls);
+        const ctrlByKey = new Map(flatControls.map(c => [c.key, c]));
+
+        for (const grp of host.querySelectorAll('.st-skin-adv-group[data-skin-group-id]')) {
+            grp.addEventListener('toggle', () => {
+                const gid = grp.dataset.skinGroupId;
+                if (!gid) return;
+                if (grp.open) openSkinAdvGroups.add(gid);
+                else openSkinAdvGroups.delete(gid);
+            });
+        }
 
         const syncActiveCardPreview = nextOpts => {
             const pv = resolveSkinPreview(activeSkin, nextOpts);
@@ -1880,7 +2156,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                 patchSkinOptions(activeSkin.id, patch);
                 refreshSkinTokens(activeSkin.id);
                 onSkinChange?.();
-                rerender();
+                rerender(btn, `[data-skin-swatch-key="${key}"][data-skin-swatch-id="${itemId}"]`);
             });
         }
 
@@ -1888,15 +2164,21 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
             btn.addEventListener('click', () => {
                 const key = btn.dataset.skinSegKey;
                 const val = btn.dataset.skinSegVal;
+                const sel = `[data-skin-seg-key="${key}"][data-skin-seg-val="${val}"]`;
                 const ctrl = ctrlByKey.get(key);
+                const opt = ctrl?.options?.find(o => o.value === val);
                 const extra = typeof ctrl?.onChangePatch === 'function' ? ctrl.onChangePatch(val, activeSkinOpts) : null;
                 patchSkinOptions(activeSkin.id, { [key]: val, ...(extra || null) });
                 if (ctrl?.syncNative && activeSkin.capabilities?.reader) {
-                    commitSkin();
+                    commitSkin({ anchorEl: btn, anchorSelector: sel });
                 } else {
                     refreshSkinTokens(activeSkin.id);
                     onSkinChange?.();
-                    rerender();
+                    if (opt?.openModule && typeof onOpenModule === 'function') {
+                        onOpenModule(opt.openModule);
+                        return;
+                    }
+                    rerender(btn, sel);
                 }
             });
         }
@@ -1929,7 +2211,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                 patchSkinOptions(activeSkin.id, buildPatch(val));
                 refreshSkinTokens(activeSkin.id);
                 onSkinChange?.();
-                rerender();
+                rerender(input, `.st-skin-color-input[data-skin-color-key="${key}"]`);
             });
         }
 
@@ -1960,51 +2242,40 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
             });
         }
 
-        host.querySelector('.st-skin-opts-reset')?.addEventListener('click', () => {
+        host.querySelector('.st-skin-opts-reset')?.addEventListener('click', ev => {
+            const resetBtn = ev.currentTarget;
             resetSkinOptions(activeSkin.id);
             if (activeSkin.capabilities?.reader) {
-                commitSkin();
+                commitSkin({ anchorEl: resetBtn?.closest('.st-skin-opts-box') || resetBtn, anchorSelector: '.st-skin-opts-box' });
             } else {
                 refreshSkinTokens(activeSkin.id);
                 onSkinChange?.();
-                rerender();
+                rerender(resetBtn?.closest('.st-skin-opts-box') || resetBtn, '.st-skin-opts-box');
             }
         });
     }
     for (const btn of host.querySelectorAll('[data-view]')) {
         btn.addEventListener('click', () => {
             setPref('view', btn.dataset.view);
-            rerender();
+            setActiveSegButton(btn, '[data-view]');
         });
     }
     for (const btn of host.querySelectorAll('[data-click]')) {
         btn.addEventListener('click', () => {
             setPref('clickAction', btn.dataset.click);
-            rerender();
+            setActiveSegButton(btn, '[data-click]');
         });
     }
     for (const btn of host.querySelectorAll('[data-mob-toolbar]')) {
         btn.addEventListener('click', () => {
             setPref('shelfMobToolbarMode', btn.dataset.mobToolbar);
-            rerender();
+            setActiveSegButton(btn, '[data-mob-toolbar]');
         });
     }
     for (const btn of host.querySelectorAll('[data-wiview]')) {
         btn.addEventListener('click', () => {
             setPref('wiBookView', btn.dataset.wiview);
-            rerender();
-        });
-    }
-    for (const btn of host.querySelectorAll('[data-ws-layout]')) {
-        btn.addEventListener('click', () => {
-            setPref('wsLayoutMode', btn.dataset.wsLayout);
-            rerender();
-        });
-    }
-    for (const btn of host.querySelectorAll('[data-mob-hub]')) {
-        btn.addEventListener('click', () => {
-            setPref('mobHubLayout', btn.dataset.mobHub);
-            rerender();
+            setActiveSegButton(btn, '[data-wiview]');
         });
     }
 
@@ -2024,9 +2295,6 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
         setPref('cardWidthMobile', v);
     });
 
-    host.querySelector('.st-set-ws-favorites')?.addEventListener('change', e => setPref('showWorkspaceFavorites', e.target.checked));
-    host.querySelector('.st-set-mob-fav-auto-sub')?.addEventListener('change', e => setPref('mobWsFavAutoOpenSub', e.target.checked));
-    host.querySelector('.st-set-mob-ws-auto-sub')?.addEventListener('change', e => setPref('mobWsSettingsAutoOpenSub', e.target.checked));
     host.querySelector('.st-set-sync-theme-chrome')?.addEventListener('change', e => setPref('syncThemeChrome', e.target.checked));
     host.querySelector('.st-set-badge')?.addEventListener('change', e => setPref('showBadge', e.target.checked));
     host.querySelector('.st-set-time')?.addEventListener('change', e => setPref('showTime', e.target.checked));
@@ -2037,7 +2305,7 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
     host.querySelector('.st-set-exp-batch-importer')?.addEventListener('change', e => setPref('experimentalBatchImporter', e.target.checked));
     host.querySelector('.st-set-exp-fast-blur')?.addEventListener('change', e => {
         setPref('experimentalFastBlur', e.target.checked);
-        rerender();
+        rerender(e.currentTarget, '.st-set-exp-fast-blur');
     });
 
     const fbIn = host.querySelector('.st-set-fast-blur-strength');
