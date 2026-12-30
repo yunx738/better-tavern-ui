@@ -3678,3 +3678,64 @@ body.st-modern.st-luker-cardapp #st-read-more,
 body.st-modern.st-luker-cardapp [data-btu-float-managed='1'] {
     display: none !important;
 }
+
+/* 手动收纳的真实入口槽位。不搬动原有节点、不叠加磨砂层。 */
+body.st-modern #st-float-rail {
+    position: fixed; z-index: 169; top: 42%; right: 0; pointer-events: none;
+    color: var(--rd-fg, var(--SmartThemeBodyColor)); font: 13px/1.4 system-ui, sans-serif;
+}
+body.st-modern.st-read-theme-plugin #st-float-rail {
+    --rd-surface: var(--sh-bg-bar-float, var(--sh-bg-rail, var(--sh-bg-card)));
+    --rd-border: var(--sh-line-strong);
+    --rd-fg: var(--sh-fg);
+}
+body.st-modern #st-float-rail[data-side='left'] { right: auto; left: 0; }
+body.st-modern #st-float-rail[hidden], body.st-modern #st-float-rail [hidden] { display: none !important; }
+body.st-modern #st-float-rail button { cursor: pointer; }
+body.st-modern #st-float-rail .btu-rail-handle {
+    pointer-events: auto; touch-action: none; display: block; width: 28px; height: 52px;
+    padding: 0; font-size: 24px; line-height: 1; border: 1px solid var(--rd-border, #8888);
+    border-radius: 14px 0 0 14px; background: var(--rd-surface, var(--SmartThemeBlurTintColor));
+    color: inherit; box-shadow: 0 2px 8px #0003;
+}
+body.st-modern #st-float-rail[data-side='left'] .btu-rail-handle { border-radius: 0 14px 14px 0; }
+body.st-modern #st-float-rail .btu-rail-panel {
+    position: absolute; right: 32px; top: 0; width: min(300px, calc(100vw - 42px));
+    display: flex; flex-direction: column; gap: 5px; pointer-events: none;
+}
+body.st-modern #st-float-rail[data-side='left'] .btu-rail-panel { right: auto; left: 32px; }
+body.st-modern #st-float-rail .btu-rail-head,
+body.st-modern #st-float-rail .btu-rail-controls, body.st-modern #st-float-rail .btu-rail-hint {
+    background: var(--rd-surface, var(--SmartThemeBlurTintColor));
+    color: inherit; border: 1px solid var(--rd-border, #8888); border-radius: 10px;
+    padding: 6px; pointer-events: auto; box-shadow: 0 2px 9px #0003;
+}
+body.st-modern #st-float-rail .btu-rail-head { display: flex; gap: 7px; align-items: center; }
+body.st-modern #st-float-rail .btu-rail-head strong { flex: 1; }
+body.st-modern #st-float-rail .btu-rail-list { overflow-y: auto; min-height: 0; pointer-events: none; }
+body.st-modern #st-float-rail .btu-rail-row { display: flex; gap: 5px; align-items: stretch; margin-bottom: 4px; }
+body.st-modern #st-float-rail[data-side='right'] .btu-rail-row { flex-direction: row-reverse; }
+body.st-modern #st-float-rail .btu-rail-slot {
+    flex: 0 0 min(150px, 49%); height: 112px; display: grid; place-items: center;
+    color: inherit; pointer-events: none;
+}
+body.st-modern #st-float-rail .btu-rail-controls { min-width: 0; flex: 1; align-self: center; }
+body.st-modern #st-float-rail .btu-rail-controls input { width: 100%; box-sizing: border-box; margin: 0 0 4px; }
+body.st-modern #st-float-rail .btu-rail-controls div { display: flex; gap: 4px; justify-content: center; }
+body.st-modern #st-float-rail .btu-rail-head button, body.st-modern #st-float-rail .btu-rail-controls button {
+    min-height: 30px; min-width: 26px; color: inherit; border-radius: 5px;
+    background: transparent; border: 1px solid var(--rd-border, #8888);
+}
+body.st-modern #st-float-rail .btu-rail-hint { display: none; position: absolute; right: 32px; top: 0; width: 145px; }
+body.st-modern #st-float-rail[data-picking] .btu-rail-hint { display: block; }
+body.st-modern #st-float-rail[data-side='left'] .btu-rail-hint { right: auto; left: 32px; }
+body.st-modern [data-btu-rail-source='closed'] {
+    visibility: hidden !important; opacity: 0 !important; pointer-events: none !important;
+}
+body.st-modern [data-btu-rail-source='open'] {
+    position: fixed !important;
+    left: var(--btu-rail-x) !important; top: var(--btu-rail-y) !important;
+    right: auto !important; bottom: auto !important; transform: none !important;
+    width: var(--btu-rail-w) !important; height: var(--btu-rail-h) !important;
+    margin: 0 !important; z-index: 170 !important;
+}

@@ -1756,7 +1756,15 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
                             </span>
                             <span class="st-set-row-s">将其他扩展的悬浮按钮整齐停靠在阅读页边缘，避免遮挡内容</span>
                         </div>
-                        <input type="checkbox" class="st-set-manage-floats"${p.manageFloatingWidgets ? ' checked' : ''}>
+                        <input type="checkbox" class="st-set-manage-floats"${p.manageFloatingWidgets ? ' checked' : ''}${p.sideRailFloatingWidgets ? ' disabled' : ''}>
+                    </label>
+
+                    <label class="st-set-row st-set-check-row">
+                        <div class="st-set-row-info">
+                            <span class="st-set-row-t">手动侧边收纳</span>
+                            <span class="st-set-row-s">从阅读页侧边耳标拾取指定悬浮按钮；开启时暂停自动整理</span>
+                        </div>
+                        <input type="checkbox" class="st-set-side-rail"${p.sideRailFloatingWidgets ? ' checked' : ''}>
                     </label>
 
                     <label class="st-set-row st-set-check-row">
@@ -2301,6 +2309,11 @@ export function renderSettingsPage(host, { onSkinChange, onRerender, onClearLoca
     host.querySelector('.st-set-wi-hide-bound')?.addEventListener('change', e => setPref('wiHideBound', e.target.checked));
     host.querySelector('.st-set-wi-group-pos')?.addEventListener('change', e => setPref('wiGroupByPos', e.target.checked));
     host.querySelector('.st-set-wi-expand-default')?.addEventListener('change', e => setPref('wiExpandContentByDefault', e.target.checked));
+    host.querySelector('.st-set-side-rail')?.addEventListener('change', e => {
+        setPref('sideRailFloatingWidgets', e.target.checked);
+        const auto = host.querySelector('.st-set-manage-floats');
+        if (auto) auto.disabled = e.target.checked;
+    });
     host.querySelector('.st-set-manage-floats')?.addEventListener('change', e => setPref('manageFloatingWidgets', e.target.checked));
     host.querySelector('.st-set-exp-batch-importer')?.addEventListener('change', e => setPref('experimentalBatchImporter', e.target.checked));
     host.querySelector('.st-set-exp-fast-blur')?.addEventListener('change', e => {

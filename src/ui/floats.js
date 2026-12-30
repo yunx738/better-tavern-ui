@@ -14,6 +14,7 @@
  *      用户可在「界面设置 -> 实验性功能」按需开启（默认关闭），关闭瞬间立即恢复各扩展原始样式与位置。
  */
 
+import { createFloatRail } from './float-rail.js';
 import { rectsOverlap } from './reader-layout.js';
 import { isLukerInternalElement, toggleClassIfChanged } from '../themes/palette.js';
 import { isHtmlElement } from '../shelf/util.js';
@@ -120,6 +121,8 @@ const managedSet = new Set();
 
 let mounted = false;
 let enabled = true;
+let railMode = false;
+const floatRail = createFloatRail();
 let bodyObserver = null;
 let resizeObserver = null;
 let rafId = 0;
@@ -394,10 +397,11 @@ function isFloatsHiddenByUiState() {
 
 function scanAndLayout() {
     if (!mounted) return;
-    if (!enabled) {
+    if (!enabled || railMode) {
         releaseAllWidgets();
         return;
     }
+    if (document.body.classList.contains('st-luker-cardapp')) return;
 
     // 1. 批量检查已有托管项与 body 新增悬浮球（先只读判定，避免遍历中修改 dataset/style 触发连续重排）
     const toRelease = [];
@@ -437,6 +441,7 @@ function scanAndLayout() {
 
 export function refreshFloatingWidgets() {
     if (!mounted) return;
+    if (railMode) { floatRail.refresh(); return; }
     if (rafId) cancelAnimationFrame(rafId);
     rafId = requestAnimationFrame(() => {
         rafId = 0;
@@ -444,8 +449,13 @@ export function refreshFloatingWidgets() {
     });
 }
 
-export function setFloatingManagerEnabled(flag) {
-    enabled = Boolean(flag);
+export function setFloatingManagerEnabled(flag, sideRail = false) {
+    railMode = Boolean(sideRail);
+    enabled = Boolean(flag) && !railMode;
+    if (mounted) {
+        if (railMode) floatRail.mount();
+        else floatRail.unmount();
+    }
     toggleClassIfChanged(document.body, 'st-manage-floats', enabled);
     if (!mounted) return;
     if (!enabled) {
@@ -459,14 +469,16 @@ export function setFloatingManagerEnabled(flag) {
     }
 }
 
-export function mountFloatingManager({ enabled: initEnabled = false, getReadLeft, getReadRight, isEdgeMode } = {}) {
+export function mountFloatingManager({ enabled: initEnabled = false, sideRail = false, getReadLeft, getReadRight, isEdgeMode } = {}) {
     if (mounted) return;
     mounted = true;
     if (typeof getReadLeft === 'function') getReadLeftEl = getReadLeft;
     if (typeof getReadRight === 'function') getReadRightEl = getReadRight;
     if (typeof isEdgeMode === 'function') isEdgeModeFn = isEdgeMode;
 
-    enabled = Boolean(initEnabled);
+    railMode = Boolean(sideRail);
+    enabled = Boolean(initEnabled) && !railMode;
+    if (railMode) floatRail.mount();
     toggleClassIfChanged(document.body, 'st-manage-floats', enabled);
 
     if (typeof ResizeObserver === 'function') {
@@ -505,5 +517,6 @@ export function unmountFloatingManager() {
     resizeObserver?.disconnect();
     resizeObserver = null;
     releaseAllWidgets();
+    floatRail.unmount();
     toggleClassIfChanged(document.body, 'st-manage-floats', false);
 }

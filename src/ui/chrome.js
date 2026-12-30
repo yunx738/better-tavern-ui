@@ -1225,6 +1225,7 @@ export function syncThemeChromeVisuals({ refreshPalette = false } = {}) {
     if (!rail && !readRight) return;
     if (refreshPalette) applyThemePalette();
     else syncLukerHostClasses();
+    refreshFloatingWidgets();
     const surfaceInfo = syncThemeChromeSurface();
     auditDrawerIcons(surfaceInfo);
 }
@@ -4351,13 +4352,14 @@ export function mountChrome({ onShelfHome, onOpenShelf, onCharDetail, onOpenRead
 
     mountFloatingManager({
         enabled: Boolean(getPrefs().manageFloatingWidgets),
+        sideRail: Boolean(getPrefs().sideRailFloatingWidgets),
         getReadLeft: () => readLeft,
         getReadRight: () => readRight,
         isEdgeMode: () => edgeMode,
     });
     syncReadChromeThemeBinding(getPrefs());
     unsubPrefs = onPrefsChange(p => {
-        setFloatingManagerEnabled(Boolean(p.manageFloatingWidgets));
+        setFloatingManagerEnabled(Boolean(p.manageFloatingWidgets), Boolean(p.sideRailFloatingWidgets));
         syncMobileHubLayoutPref(p);
         invalidateThemeSurfaceCache({ reauditIcons: true });
         syncRailFavVisibility();

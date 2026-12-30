@@ -62,6 +62,7 @@ export const DEFAULTS = {
     syncThemeChrome: true, // 跟随酒馆主题时同步社区主题的顶/边栏样式与图标（关闭则退回统一原生样式）
     showBadge: true,
     showTime: true,
+    sideRailFloatingWidgets: false, // 手动侧边收纳（优先于自动停靠）
     manageFloatingWidgets: false, // 实验性：自动整理收纳社区工具悬浮按钮（默认关闭）
     experimentalBatchImporter: false, // 实验性：千卡级极速大批量导入引擎（IDAT 跳过切片 + 并发导入 + 可选紧凑虚拟列表）
     experimentalFastBlur: false, // 实验性：离屏预缓存壁纸模糊引擎，替代酒馆原生高频实时模糊（默认关闭）
