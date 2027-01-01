@@ -1,4 +1,4 @@
-import{Dt as e,Nt as t,S as n,b as r,dn as i,n as a,t as o,x as s}from"../index.js";var c=`st-onboarding-modal`,l={open:!1,step:0,overlayEl:null,onDoneCb:null};function u(e,t){if(typeof e?.getPreview==`function`){let n=e.getPreview(t);if(n&&typeof n==`object`)return n}return e?.preview||{bg:`#232630`,card:`#2e3240`,accent:`#4e94ff`,style:`flat`}}function d(){let t=l.overlayEl;if(!t)return;let a=e(),o=r(),c=s(a.skin),d=!!c?.capabilities?.reader,f=l.step,p=``;if(f===0)p=`
+import{Mt as e,Rt as t,S as n,b as r,gn as i,n as a,t as o,x as s}from"../index.js";var c=`st-onboarding-modal`,l={open:!1,step:0,overlayEl:null,onDoneCb:null};function u(e,t){if(typeof e?.getPreview==`function`){let n=e.getPreview(t);if(n&&typeof n==`object`)return n}return e?.preview||{bg:`#232630`,card:`#2e3240`,accent:`#4e94ff`,style:`flat`}}function d(){let t=l.overlayEl;if(!t)return;let a=e(),o=r(),c=s(a.skin),d=!!c?.capabilities?.reader,f=l.step,p=``;if(f===0)p=`
             <div class="st-ob-hero">
                 <div class="st-ob-badge"><i class="fa-solid fa-sparkles" aria-hidden="true"></i> 欢迎体验</div>
                 <h2 class="st-ob-title">欢迎使用 BetterTavern UI</h2>
